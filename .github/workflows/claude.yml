@@ -11,10 +11,12 @@
 # try again when the fix still fails. Claude reads the failing run, pushes a
 # fix to the pull request's branch, and CI runs again on it.
 #
-# Claude pushes and comments as the fixer App, jarensaa-fixer[bot]. Its key,
-# like the Claude token, is kept in the "claude" environment, which only the
-# default branch may deploy to and which Jensbot keeps: a workflow pushed to
-# any other branch can neither read them nor act as the fixer.
+# Claude pushes and comments as the fixer App, jarensaa-fixer[bot], with a token
+# for this repository alone that Jensbot makes right before each request,
+# and which GitHub ends an hour later. Jensbot keeps it, and the Claude
+# token, in the "claude" environment, which only the default branch may deploy
+# to: a workflow pushed to any other branch can neither read them nor act as
+# the fixer.
 name: Claude
 
 on:
@@ -31,8 +33,11 @@ jobs:
   fix:
     # Only Jensbot's own request, only on a pull request. Its comment is the
     # only thing that reaches Claude here; other comments never start a run.
+    # A re-run keeps the comment, so only a run that Jensbot itself started
+    # counts: whoever re-runs one is its triggering actor.
     if: >-
       github.event.issue.pull_request &&
+      github.triggering_actor == 'jarensaa-bot[bot]' &&
       github.event.comment.user.login == 'jarensaa-bot[bot]' &&
       contains(github.event.comment.body, '@jensbot')
     runs-on: ubuntu-latest
@@ -41,20 +46,35 @@ jobs:
     environment: claude
     timeout-minutes: 45
     # The job's own token only reads: Claude writes with the fixer App's.
+    # A run cannot outlast that token, which ends an hour after Jensbot's
+    # request.
     permissions:
       contents: read
       actions: read
     steps:
-      - name: Act as the fixer App
-        id: fixer
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.JENSBOT_FIXER_APP_ID }}
-          private-key: ${{ secrets.JENSBOT_FIXER_PRIVATE_KEY }}
-          # This repository only, and only what pushing a fix needs.
-          permission-contents: write
-          permission-pull-requests: write
-          permission-actions: read
+      - name: Stop unless the branch is where Jensbot checked it
+        id: head
+        # Jensbot vets who shaped the pull request before it asks, and ends
+        # its request with the head it vetted. A push since, or a re-run of
+        # an old request, is no request: Jensbot asks again about a new head
+        # once it can vouch for it. The action then checks out that head,
+        # and refuses one pushed after the request.
+        env:
+          BODY: ${{ github.event.comment.body }}
+          GH_TOKEN: ${{ secrets.JENSBOT_FIXER_TOKEN }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          head=$(printf '%s\n' "$BODY" | sed -n 's/^<!-- jensbot:head \([0-9a-f]\{40\}\) -->$/\1/p' | tail -n 1)
+          if [ -z "$head" ]; then echo "::error::Jensbot's request names no head."; exit 1; fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
+          if [ "$(jq -r '.head.repo.full_name == .base.repo.full_name' <<<"$pr")" != true ]; then
+            echo "::error::The pull request is from a fork."; exit 1
+          fi
+          if [ "$(jq -r .head.sha <<<"$pr")" != "$head" ]; then
+            echo "::error::The branch moved on from $head, the head Jensbot checked."; exit 1
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
@@ -79,7 +99,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Push, commit and comment as the fixer App.
-          github_token: ${{ steps.fixer.outputs.token }}
+          github_token: ${{ secrets.JENSBOT_FIXER_TOKEN }}
           trigger_phrase: "@jensbot"
           # Jensbot is a bot, so the action ignores its comments unless
           # listed. The action then keeps file edits only (acceptEdits), and
