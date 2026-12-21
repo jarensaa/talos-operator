@@ -1,0 +1,34 @@
+# Jensbot (https://github.com/jarensaa/jensbot) approves and merges the pull
+# requests its policy allows, and keeps this repository's rulesets and fix
+# workflow. It reads this file from main only, and a pull request that
+# touches it never qualifies.
+#
+# default-rules: Jensbot finds the repository's ecosystems (Go, npm and
+# Docker here) and fills in its defaults (Jensbot's README, "Default
+# rules"): it merges Dependabot's updates, majors too, once the required
+# checks pass, asks the fixer App to adapt the code when an update fails
+# them, and keeps Dependabot's pull requests up to date. The repository is
+# public, so it asks for no other fixes (anyone could steer one with a
+# comment) and closes no stale pull requests. A newer Jensbot's defaults
+# arrive without a change here. The "Jensbot policy" check on a pull request
+# that changes this file lists them all. docs/dev/dependencies.md says what
+# merges and what waits.
+#
+# administer: Jensbot keeps the rulesets on main and release tags, the
+# `claude` environment, and .github/workflows/claude.yml (Jensbot's README,
+# "Keeping the rulesets", "The fixer App" and "The fix workflow").
+version: 1
+default-rules: true
+administer: true
+
+rules:
+  # A new minor or major of the Talos libraries is a new Talos to support,
+  # which the checks cannot judge: the operator would start saying it knows
+  # a Talos release no test here has run. It waits for the owner, and Claude
+  # reviews it for them. The default rule go keeps everything else.
+  - name: go
+    hold:
+      - dependency-name: github.com/siderolabs/*
+        update-types: [major, minor]
+      - dependency-name: github.com/cosi-project/*
+        update-types: [major, minor]
