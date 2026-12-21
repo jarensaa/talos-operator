@@ -87,6 +87,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Let Go fetch the version the branch needs
+        # That go.mod is the default branch's. An update may need a newer
+        # Go, which setup-go keeps go from fetching. go checks what it
+        # fetches against Go's checksum database.
+        run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
