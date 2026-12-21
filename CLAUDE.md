@@ -130,7 +130,7 @@ They live in `docs/scope.md` §8 and are enforced in pure planners (`internal/pl
 
 ## Build & Test
 
-Go 1.26.5 (required by machinery v1.14; `GOTOOLCHAIN=auto` fetches it). Builds need a module proxy: the default `GOPROXY=https://proxy.golang.org,direct` works and `direct` alone does not (docs/dev/dependencies.md).
+Go 1.27.0 (required by go-kubernetes v0.2.46; `GOTOOLCHAIN=auto` fetches it). Builds need a module proxy: the default `GOPROXY=https://proxy.golang.org,direct` works and `direct` alone does not (docs/dev/dependencies.md).
 
 ```bash
 make build            # manager binary
