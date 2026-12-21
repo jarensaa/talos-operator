@@ -17,9 +17,15 @@
 # administer: Jensbot keeps the rulesets on main and release tags, the
 # `claude` environment, and .github/workflows/claude.yml (Jensbot's README,
 # "Keeping the rulesets", "The fixer App" and "The fix workflow").
+# rulesets.up-to-date: false leaves out `main: up to date`: a pull request
+# whose checks passed on a branch behind main may merge without being
+# brought up to date, which would run every check again, the e2e included.
+# test.yml runs again on main after every merge.
 version: 1
 default-rules: true
 administer: true
+rulesets:
+  up-to-date: false
 
 rules:
   # A new minor or major of the Talos libraries is a new Talos to support,
