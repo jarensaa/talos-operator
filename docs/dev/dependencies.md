@@ -28,20 +28,20 @@ Dependabot proposes the bumps (`.github/dependabot.yml`): weekly, a few days aft
 - **GitHub Actions and the release tooling** are committed as `ci` and `chore`, and release nothing.
 - **The release tooling is judged by `pnpm test:release`**, which runs the plugins `.releaserc.json` configures on sample commits and writes their release notes, as the release job does. A bump of one of them that the others cannot work with fails there, on its pull request, and not in the release after it was merged: a major of `conventional-changelog-conventionalcommits` that needs a newer changelog writer than the stable `@semantic-release/release-notes-generator` loads waits until the generator has one.
 
-**What merges by itself** (`.github/workflows/dependabot-merge.yml`), once every required check has passed:
+**What Jensbot merges** ([Jensbot](https://github.com/jarensaa/jensbot), a GitHub App, with the policy in `.github/jensbot.yml`), once every required check has passed:
 
-| | Merges by itself | Waits for a person |
+| | Jensbot merges | Waits for a person |
 |---|---|---|
 | The Talos libraries: machinery, go-kubernetes, the COSI runtime | patch releases | a new minor or major |
 | Every other Go module | every release | |
-| GitHub Actions, release tooling | every release | |
+| GitHub Actions, release tooling | every release | a major of an action the fix workflow uses |
 
-The checks are the judge of a bump, whatever its size (decided by the owner, 2026-10-11). The one exception is what the checks cannot judge: a new minor of machinery is a new Talos to support, and the operator would start saying it knows a Talos release that no test here has run.
+The checks are the judge of a bump, whatever its size (decided by the owner, 2026-10-11). The one exception is what the checks cannot judge: a new minor of machinery is a new Talos to support, and the operator would start saying it knows a Talos release that no test here has run. Jensbot asks Claude, through its fixer App, to review such a bump for the owner, and to adapt the code when a bump fails its checks; a bump the fixer changed waits for the owner too. Jensbot merges only a pull request whose every commit Dependabot wrote and that changes nothing but that ecosystem's manifests and lock files.
 
 - The checks are the ones every pull request needs, the e2e on one control plane included. Three control planes run weekly, after the fact.
 - A pull request's checks never run the steps that publish. A bump of an action that only publishing uses, a new major included, is first tried by the next release, and is fixed there if it breaks it.
-- Nobody reads a bump that merges by itself, and the next release ships it. What stands between a release of a dependency that should not have been made and the operator's image is the five days Dependabot waits before proposing one, and the checks.
-- **The merge starts no workflow on `main`.** GitHub starts none for what a workflow's own token does. Nothing is lost: the checks ran on the pull request on top of `main` as it was, and the bump is released with the next merge a person makes. Until a cluster depends on a bump being released promptly, that is soon enough; when one does, the merge needs an identity of its own (a GitHub App), which is a credential in a job on pull requests and a decision for the owner.
+- Nobody reads a bump Jensbot merges, and the release it starts ships it. What stands between a release of a dependency that should not have been made and the operator's image is the five days Dependabot waits before proposing one, and the checks.
+- **The merge runs `test.yml` on `main`.** Jensbot merges with its own App's token, so GitHub starts the push workflows as for a person's merge: a `fix(deps)` bump is verified again on `main` and released at once.
 
 Not covered, and bumped by hand: the Go toolchain, the tools the `Makefile` pins (golangci-lint, which `lint.yml` names too, controller-gen and kustomize), promtool (`hack/tools/promtool.sh`, a version and the checksums of its release archives), and the `talosctl`, Talos and Kubernetes versions of the e2e (docs/dev/e2e.md).
 
