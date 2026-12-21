@@ -1,0 +1,106 @@
+# Jensbot (https://github.com/jarensaa/jensbot) writes and keeps this file,
+# because .github/jensbot.yml sets administer and fix-default-branch trusts
+# jarensaa-fixer[bot]. Jensbot opens a pull request that puts back any other
+# change than the commit an action is pinned to, which Dependabot updates.
+# To change it, set fix-workflow in the policy (Jensbot's README, "The fix
+# workflow").
+#
+# It answers the requests Jensbot posts: on the pull request it opens when a
+# check fails on the default branch, on a dependency update whose checks
+# fail, and on an update a rule holds for review, and Jensbot's requests to
+# try again when the fix still fails. Claude reads the failing run, pushes a
+# fix to the pull request's branch, and CI runs again on it.
+#
+# Claude pushes and comments as the fixer App, jarensaa-fixer[bot]. Its key,
+# like the Claude token, is kept in the "claude" environment, which only the
+# default branch may deploy to and which Jensbot keeps: a workflow pushed to
+# any other branch can neither read them nor act as the fixer.
+name: Claude
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: claude-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    # Only Jensbot's own request, only on a pull request. Its comment is the
+    # only thing that reaches Claude here; other comments never start a run.
+    if: >-
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == 'jarensaa-bot[bot]' &&
+      contains(github.event.comment.body, '@jensbot')
+    runs-on: ubuntu-latest
+    # This workflow runs on the default branch, as every issue_comment
+    # workflow does, so it may deploy to the environment.
+    environment: claude
+    timeout-minutes: 45
+    # The job's own token only reads: Claude writes with the fixer App's.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Act as the fixer App
+        id: fixer
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.JENSBOT_FIXER_APP_ID }}
+          private-key: ${{ secrets.JENSBOT_FIXER_PRIVATE_KEY }}
+          # This repository only, and only what pushing a fix needs.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-actions: read
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          # The action fetches the pull request's branch with git, which in
+          # a private repository needs a token. The job's own token, kept
+          # for that, only reads this repository; Claude pushes through
+          # GitHub's API, as the fixer App.
+          persist-credentials: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      # Only the tool: installing dependencies may be what is broken, so
+      # Claude runs the install itself.
+      - name: Install pnpm
+        run: npm install --global pnpm@10.28.0
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Push, commit and comment as the fixer App.
+          github_token: ${{ steps.fixer.outputs.token }}
+          trigger_phrase: "@jensbot"
+          # Jensbot is a bot, so the action ignores its comments unless
+          # listed. The action then keeps file edits only (acceptEdits), and
+          # claude_args below allows the commands a fix needs.
+          allowed_bots: jarensaa-bot[bot]
+          # Commit through GitHub's API, which signs each commit as verified
+          # and moves the branch once per commit. Jensbot's Merge button
+          # requires both: every commit signed, and every commit pushed by
+          # the fixer App or Jensbot.
+          use_commit_signing: "true"
+          # A bot authored the pull request, Jensbot or the update bot, and
+          # the action treats a bot's pull request as untrusted, refusing to
+          # run its code. Its branch is the default branch plus an empty
+          # commit, or plus a dependency update that Jensbot would merge
+          # once checks pass, and only Jensbot's comment starts this job.
+          restrict_untrusted_prs: "false"
+          # Only these accounts' comments reach Claude: anyone who can
+          # comment could otherwise steer it.
+          include_comments_by_actor: "jarensaa-bot[bot],jarensaa-fixer[bot],jarensaa,dependabot[bot],renovate[bot]"
+          additional_permissions: |
+            actions: read
+          claude_args: >-
+            --allowedTools
+            "Bash(go:*),Bash(gofmt:*),Bash(node:*),Bash(pnpm:*),Bash(helm:*),Bash(make:*),Bash(kubectl kustomize:*),Bash(hack/chart/check.sh:*),Bash(hack/e2e/cluster-down.sh:*),Bash(hack/e2e/cluster-up.sh:*),Bash(hack/e2e/deploy.sh:*),Bash(hack/release/commits.sh:*),mcp__github_ci__get_ci_status,mcp__github_ci__get_workflow_run_details,mcp__github_ci__download_job_log"
