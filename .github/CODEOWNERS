@@ -1,0 +1,4 @@
+# Every change to main by someone other than an admin needs jarensaa's approval
+# (the `main: approval` ruleset Jensbot keeps, see .github/jensbot.yml). This
+# covers .github/ too, so changing the policy needs the same review.
+* @jarensaa
