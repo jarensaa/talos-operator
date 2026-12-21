@@ -33,7 +33,6 @@ import (
 	"github.com/cosi-project/runtime/pkg/resource"
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
-	"github.com/cosi-project/runtime/pkg/state/impl/namespaced"
 	"github.com/cosi-project/runtime/pkg/state/protobuf/server"
 	clusterapi "github.com/siderolabs/talos/pkg/machinery/api/cluster"
 	"github.com/siderolabs/talos/pkg/machinery/api/common"
@@ -302,7 +301,7 @@ func serve(t *testing.T, opts ...grpc.DialOption) (*testAPI, *client.Client) {
 	t.Helper()
 
 	api := &testAPI{
-		state: state.WrapCore(namespaced.NewState(inmem.Build)),
+		state: state.WrapCore(inmem.NewState()),
 		nodes: map[string][]string{},
 	}
 
