@@ -13,7 +13,7 @@ The four headline requirements:
 | R3 | Safe adoption of an existing talosctl-created cluster | §7.1 |
 | R4 | Expanding an existing cluster with new nodes | §7.6 |
 
-Removing and replacing nodes (§7.7) falls out of R1/R4 and is scoped too. Bootstrapping a cluster from nothing is not (§12.26): the operator manages a cluster that exists. Day-2 operations — observability, upgrade-path awareness, version-bump automation and maintenance — are scoped in §14.
+Removing and replacing nodes (§7.7) falls out of R1/R4 and is scoped too. Bootstrapping a cluster from nothing is not (§12.26): the operator manages a cluster that exists. Day-2 operations — observability, upgrade-path awareness, version-bump automation and maintenance — are scoped in §14. How the operator keeps up with new Talos and Kubernetes releases is proposed in §15, and how it opens the pull requests for that where Flux applies the cluster's repository in §16.
 
 All code references are to Talos source in the Go module cache:
 - `T` = `github.com/siderolabs/talos@v1.14.0`
@@ -153,7 +153,7 @@ Scaffolding follows the `vault-operator` conventions: operator-sdk layout, Makef
 
 ## 5. API (CRDs)
 
-API group: `talos.jarensaa.github.io/v1alpha1` (§12.5). There are four kinds, all namespaced (§12.10):
+API group: `talos.jarensaa.github.io/v1alpha1` (§12.5). There are four kinds, all namespaced (§12.10), and a fifth, `TalosProposer`, only where the proposer is installed (§16.5):
 
 | Kind | Holds | One place for |
 |---|---|---|
@@ -204,6 +204,8 @@ spec:
   versions:
     talos: v1.14.0
     kubernetes: 1.37.0
+    channel: Stable                # Stable | Candidate: whether release candidates of Talos are for this cluster (§15.8)
+    acknowledged: []               # what a release asks for and only a human can tell, by name: talos-1.15/ipvs (§15.3)
   configGeneration:
     versionContract: v1.14           # pinned explicitly; bump = deliberate, previewed change
     installer:
@@ -230,6 +232,7 @@ spec:
     soak: 2m                          # how long a node must stay healthy before its config is confirmed
     stepTimeout: 10m                  # every other wait of a node step; a timeout is a failure
     drainTimeout: 10m                 # how long an upgrade waits for a node's pods to be evicted (§7.3)
+    migrationDelay: 24h               # how long after a Talos minor its config contract is not rolled out (§15.3)
     maintenanceWindows:               # when an operation may start, and begin another node (§6.4); none = any time
       - { schedule: "0 2 * * 6", duration: 3h, timeZone: Europe/Oslo }
     gates:                            # must be true before a node is touched and while a changed node is verified
@@ -259,7 +262,7 @@ spec:
 
 status:
   phase: Adopting | Adopted | Managed | Degraded   # only moves forward (§12.14)
-  conditions:                         # ResourcesDerived, ConfigProven, ConfigHandover, ConfigInSync, TalosUpToDate, KubernetesUpToDate, VersionsReachable, BackupRequired, Healthy, RolloutBlocked, EtcdMaintained, ...
+  conditions:                         # ResourcesDerived, ConfigProven, ConfigHandover, ConfigInSync, TalosUpToDate, KubernetesUpToDate, VersionsReachable, MigrationsPending, BackupRequired, Healthy, RolloutBlocked, EtcdMaintained, ...
   observed:
     talosVersions: { v1.14.0: 3 }
     kubernetesVersion: 1.37.0
@@ -305,6 +308,16 @@ status:
     kubernetes: 1.36.5
     plan: [ { kind: Talos, from: v1.14.1, to: v1.14.2 }, { kind: Kubernetes, from: 1.36.5, to: 1.37.1 } ]
     available: { talos: [v1.14.2], kubernetes: [1.36.5, 1.37.1], problem: "" }
+  readiness:                          # what the next minors ask for, and what the last one left to do (§15.3)
+    talosMinor: v1.14                 # the lowest any node runs, and since when, if the operator saw it begin
+    talosMinorSince: …
+    talos:                            # kubernetes: the same, while the Talos that runs supports it
+      minor: v1.15
+      state: AcknowledgementRequired  # Ready | AcknowledgementRequired | Unknown | ActionRequired
+      findings: []                    # what stands in the way: id, message, machines
+      unread: []                      # what could not be looked at
+      acknowledge: [ { id: talos-1.15/ipvs, message: … } ]
+    migrations: [ { id: talos-1.14/version-contract, message: …, notBefore: … } ]
   certificates:                       # from when until when each is valid (§14.6): the operator's client
     - { name: operator, issuedAt: …, expiresAt: … }   # certificate, and the authorities os, kubernetes,
                                       #   kubernetes-aggregator and etcd
@@ -467,15 +480,15 @@ Implemented in `internal/classify` (what kind of change), `internal/plan` (what 
 
 | Class | Examples | What happens |
 |-------|----------|--------------|
-| Protected | `machine.ca`, `cluster.etcd.ca`, K8s/aggregator/SA CA docs, `KubeEtcdEncryptionConfig`, `DiscoveryIdentityConfig`, tokens, `KubeClusterConfig`, `HostnameConfig`, `machine.type` | **Blocked** (`RolloutBlocked=ProtectedChange`). Only an explicit, future rotation workflow may change these. |
+| Protected, unless the value is the same and only moved to another document (§15.4) | `machine.ca`, `cluster.etcd.ca`, K8s/aggregator/SA CA docs, `KubeEtcdEncryptionConfig`, `DiscoveryIdentityConfig`, tokens, `KubeClusterConfig`, `HostnameConfig`, `machine.type` | **Blocked** (`RolloutBlocked=ProtectedChange`). Only an explicit, future rotation workflow may change these. |
 | Installer | the installer image alone: another Talos version, or another schematic | **Blocked** (`AwaitingUpgrade`) while the node runs something else: an upgrade brings it about (§7.3). Applied like any other change once the node runs what the image installs. |
 | Kubernetes | the image of `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, kube-proxy or the kubelet | Never part of a config rollout: a Kubernetes upgrade changes these, in its own order (§7.4). A rollout compares and applies a node's rendered config with these images as the node has them, so everything else of a change goes through. The class only shows, and then blocks (`AwaitingKubernetesUpgrade`), where that cannot be done. |
-| Boot-time | everything else only an install can change: the install disk, kernel args, system disk encryption; and what a revert would not undo: kernel modules (`KernelModuleConfig`, Talos never unloads one), PCI driver rebinding, and `SecurityProfileConfig`, which the container plane reads only when it starts | **Blocked** (`RequiresReinstall`). The operator does not reinstall a node for these. |
+| Boot-time | everything else only an install can change: the install disk, kernel args, system disk encryption; and what a revert would not undo: kernel modules (`KernelModuleConfig`, Talos never unloads one; one that is only added, without parameters, needs an approval instead, since a new Talos may need it beforehand, §15.3), PCI driver rebinding, and `SecurityProfileConfig`, which the container plane reads only when it starts | **Blocked** (`RequiresReinstall`). The operator does not reinstall a node for these. |
 | Restarts together | a change that restarts the container runtime (`CRICustomizationConfig`, `CRIBaseRuntimeSpecConfig`, a registry's credentials, and their legacy fields) and the kubelet (`KubeletConfig`, `KubeCredentialProviderConfig`, a `KubeNodeConfig`'s registration, address and taints, `machine.kubelet`, `machine.nodeTaints`) at once | **Blocked** (`RestartsTogether`). Talos stops both in the same moment, the kubelet through the containerd that is stopping, and can lose the kubelet: the old one runs on outside its supervision while Talos reports it failed (`T/internal/app/machined/pkg/controllers/cri/service.go:96-110`, `k8s/kubelet_service.go:213-244`). The revert of the try restarts both again and races the same way, so a try is no protection. The change is made as two; the restarts of each are cited in `internal/classify` (`restartKinds`). |
 | Unknown | any document kind or field the classifier has no rule for | Requires approval, so a kind Talos adds later is never treated as safe by default. Every kind of the machinery the operator is built with has a rule (`TestEveryDocumentKindOfMachineryHasAClass`), so a machinery release that adds one names it. |
 | Storage | `VolumeConfig`, `UserVolumeConfig`, `RawVolumeConfig`, LVM, RAID, the image cache | Requires approval. |
 | Connectivity | `BondConfig`, `LinkConfig`, `VLANConfig`, `DHCPv*Config`, resolvers, routes, firewall rules, `KubePrismConfig`, `DiscoveryServiceConfig`, `KubeTalosAPIAccessConfig`, `SideroLinkConfig` | Applied. |
-| Control-plane restart | etcd `extraArgs`, control-plane component documents | Applied. A component's change takes effect at once: Talos renders its static pod again. **etcd's does not:** Talos hands etcd its arguments when it starts it (`T/internal/app/machined/pkg/system/services/etcd.go:111`) and restarts it for no config change, so the config is applied, verified and in sync while etcd runs with what it started with until its node reboots. Nothing restarts it yet, and nothing says so (§12.27). |
+| Control-plane restart | etcd `extraArgs`, control-plane component documents | Applied. A component's change takes effect at once: Talos renders its static pod again. **etcd's depends on the version of Talos:** from 1.15 on Talos restarts etcd when its image, arguments or listen subnets change, within the try and so on one node at a time. Before that it hands etcd its arguments when it starts it (`T/internal/app/machined/pkg/system/services/etcd.go:111` in v1.14) and restarts it for no config change, so the config is applied, verified and in sync while etcd runs with what it started with until its node reboots, and nothing says so (§12.27). |
 | Live-safe | kubelet config, labels/taints, sysctls, zswap, registries, trusted roots, image verification, containerd's own config and base runtime spec (Talos restarts containerd for these and for registries), containers, extension services and static pods Talos runs itself, time, what the config says about kube-proxy besides its image, and the other manifests Talos applies once (§12.20) | Applied. |
 
 One blocked machine blocks the rollout for every machine: a rollout either applies the whole change or none of it.
@@ -820,7 +833,7 @@ The user creates a `TalosMachine` with `poolRef`, `address` and `identity.system
 **Whether it can be added** is the machine's own controller's to say, in the condition `Provisionable`:
 - it waits in maintenance mode at the address (`MachineStatus.stage == maintenance`);
 - the UUID it reports is the pinned one. If not, the phase is `AwaitingIdentity` and the machine is sent nothing: the config carries every secret of the cluster;
-- the config rendered for it fits it. Its install disk selector must match exactly one of the machine's disks, by Talos's own matching (`blockhelpers.MatchDisks`): Talos installs to the first match without a word. Every physical link the config configures by name must exist.
+- the config rendered for it fits it. Its install disk selector must match exactly one of the machine's disks, by Talos's own matching (`blockhelpers.MatchDisks`): Talos installs to the first match without a word. Every physical link the config configures by name must exist. And the Talos the machine booted must know the version contract: that Talos reads the config before it installs the one the config names. It also refuses a config that names a Kubernetes it does not run. So a spare machine is booted from an image of the Talos the cluster runs; one of the contract's minor does while it runs the cluster's Kubernetes.
 
 **The operation** (`AddMachine`) takes the lock like every other, and adds one machine at a time, workers before control planes. It only starts while:
 - the cluster is at rest: `ConfigInSync`, `TalosUpToDate` and `KubernetesUpToDate` say there is nothing to roll out. A machine joins on what its spec renders, and that must be what its peers run. A rollout or upgrade that is due goes first;
@@ -862,7 +875,7 @@ A machine's turn:
 
 The cluster's discovery goes on listing a machine for a while after it left. One that was taken out and does not answer is not counted as a member that could not be read; one that answers again is a member again, and is taken out again.
 
-**What is wiped:** Talos's own `STATE` and `EPHEMERAL`, on the system disk, and nothing else. Naming other disks to wipe is not built.
+**What is wiped:** Talos's own `STATE` and `EPHEMERAL`, on the system disk, and nothing else. Naming other disks to wipe is not built. **Not covered:** a control plane whose etcd has a partition of its own, which Talos 1.14 allows (a `VolumeConfig` named `ETCD`). Wiping `EPHEMERAL` leaves that partition as it is (§15.7).
 
 **Not built:** shrinking the control plane below three; a reset that is not graceful, for a control plane that answers and cannot leave etcd by itself; wiping user disks.
 
@@ -1104,6 +1117,16 @@ It is postponed on purpose (decided 2026-10-10). While no cluster depends on the
 - **M11** (§14.6). **Shown:** the planner's rules as tables (who is defragmented, in what order, what blocks it); against the fake, every member defragmented with the leader last and not again within the interval, nothing started while the cluster is unhealthy or paused, the next member not begun before the last was verified, a halt at a member that cannot be defragmented with the node's logs kept, and nothing written over a Secret that is not the operator's. On QEMU, a defragmentation of every member with the leader last, and a bundle for the rollout that Talos reverted.
 - **Out of both**, each for a reason (§12.27): handling an alarm of etcd, keeping credentials for people, a switch for etcd's metrics, and a switch for shipping Talos's logs.
 
+### Proposed: following releases
+
+Designed in §15 and §16 (§12.31, §12.32), and built. In this order, because every later release needs the first:
+
+- **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built, and shown on three control planes** at contract 1.14; the refusal is shown by tests of every protected value. `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
+- **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
+- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
+- **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Built.** **Shown when:** every layout of §15.5 is edited in the right place or refused.
+- **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. **Shown when:** on QEMU with Flux, the record and the contract are proposed, merged and rolled out (§16.6), and an owner has done a release with it on GitHub.
+
 ### Later, unscheduled
 
 **Rotating the cluster's PKI.** Adoption leaves the old PKI with whoever held it before: the talosconfig and the secrets the cluster was built with still open it. Until the operator can take a cluster through a rotation, its owner does it with `talosctl`, and the operator then has a secrets bundle that no longer matches. That it says so (`SecretsMatchLive`) is all it does about it today.
@@ -1120,7 +1143,7 @@ What the earlier plan kept under "M9, later" and is no longer planned (§12.26):
 
 ### Owned by no milestone, and needing a decision
 
-- **A changed etcd argument takes effect only when etcd restarts** (§6.3, §12.27). Restarting etcd one control plane at a time, behind the etcd gates, is an operation the operator does not have. Until it has, a change under `cluster.etcd` waits for the node's next reboot without anything saying so, and the metrics switch leaves etcd out.
+- **Before Talos 1.15, a changed etcd argument takes effect only when its node reboots** (§6.3, §12.27). Restarting etcd one control plane at a time, behind the etcd gates, is an operation the operator does not have, and will not need once 1.14 is no longer supported. On such a node a change under `cluster.etcd` waits for the node's next reboot without anything saying so, and the metrics switch leaves etcd out.
 
 - **Upgrading the operator itself.** The API is `v1alpha1` and may change between releases, but nothing says what a release may change in it, or how stored objects get from one shape to the next. How the CRDs themselves are upgraded is settled (§12.15). The rest needs a rule before a real cluster depends on it.
 - **Scale.** Nodes are read one after the other and workers roll one at a time. Both are right for a handful of nodes and wrong for a hundred.
@@ -1129,7 +1152,7 @@ What the earlier plan kept under "M9, later" and is no longer planned (§12.26):
 
 1. The real cluster, when its owner decides the API has settled enough to depend on.
 
-R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. No milestone is open: what is left is under "Later" and under "Owned by no milestone".
+R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 to M16 are built, and what is left to show of each is said there; what else is left is under "Later" and under "Owned by no milestone".
 
 ### Testing strategy
 - **Pure unit tests** for planners (invariant tables), render/diff/patch derivation (golden files from real-shaped multi-doc configs with throwaway secrets), and compatibility ordering.
@@ -1216,7 +1239,7 @@ Decided 2026-10-08:
    - **Status follows a number that always changes at a distance.** The size of an etcd database changes with every write to the cluster, and a status that followed it would be written in every pass, which breaks the rule that a cluster at rest is not written to. Status follows it once it has moved by a twentieth of the file. What decides a defragmentation is read where it is decided, not from status.
    - **The support bundle is what the node says, in a Secret, and nothing more.** The plan named `go-talos-support` and a PVC or an object store. That library collects for a person at a terminal: hundreds of resources, a controller graph, logs of every pod, as an archive of tens of megabytes. What explains a node that did not come up is the state of its services and the end of their logs and of the kernel's, a few hundred kilobytes compressed, and a Secret needs no storage that could be missing. One per cluster, overwritten: it is for the failure somebody is looking at.
    - **No credentials for people.** The plan had optional talosconfig and kubeconfig Secrets for administrators, refreshed on a timer. The operator holds the cluster's authorities and could mint them, and that is the reason not to: an administrator's credential lying in a Secret is readable by whatever can read Secrets in that namespace, renewed forever, and revoked by nothing. Whoever holds the cluster's secrets makes one with `talosctl` when needed. What the operator does is say when the certificates it knows end, by how much of each is left: Talos issues the operator's own for six hours and renews it, an authority lasts ten years, and one rule has to cover both.
-   - **The metrics switch covers the controller manager and the scheduler, not etcd.** Reading Talos's source for this showed that etcd is handed its arguments only when it is started and is restarted for no config change. A switch that named a metrics address for etcd would be rolled out, verified and in sync, and change nothing until the node reboots. The same is true of any etcd argument a user declares, which §6.3 had wrong. The fix is an operation that restarts etcd member by member; it is not built (§10).
+   - **The metrics switch covers the controller manager and the scheduler, not etcd.** Reading Talos's source for this showed that etcd is handed its arguments only when it is started and is restarted for no config change. A switch that named a metrics address for etcd would be rolled out, verified and in sync, and change nothing until the node reboots. The same is true of any etcd argument a user declares, which §6.3 had wrong. Talos 1.15 restarts etcd for such a change by itself, so nothing is built for it (§10).
    - **Shipping Talos's logs is config the user declares.** It needs a collector listening on every node, which is the owner's to run, and with that it is three lines of config that roll out like any other. A field of the spec that renders those three lines adds a name to learn and nothing else. The guide has the lines.
 28. **Secure Boot is checked before an upgrade, with one question to Image Factory that needs no switch** (decided 2026-10-12). An upgrade on a real cluster took down a control plane whose firmware trusted its boot image by hash and not by signer; the node stayed down until the next image's hash was enrolled at its console. The operator had done what it was built to do, and that was the problem: it had read nothing about Secure Boot.
    - **Every node is asked before the first is touched, and one "no" refuses them all.** Upgrading the nodes that would boot and stopping at the one that would not leaves a cluster on two versions waiting for a visit to a machine. The owner who wants that says so, by putting the machine on hold.
@@ -1235,6 +1258,28 @@ Decided 2026-10-08:
    - **Waiting ends it.** An operation that is paused or outside its window between nodes changes nothing, and mutes nothing. A node that is being finished meanwhile still mutes, through its turn.
    - **It outlasts the operation by five minutes**, the time an alert that was muted takes to be resolved once its cause is gone. The gates are what make that enough: a node is not done until every gate has been true for the soak (§6.4), so a gate on storage health keeps the operation going until the storage has recovered.
    - **Which alerts are muted is the owner's.** The operator knows nothing of a storage cluster's alerts and names none of them. An alert about a whole storage cluster carries no node, and is muted for the whole operation; one that names the Node can be muted only while that node is in its turn.
+
+31. **What a release asks of its users is recorded, and held by a test** (proposed 2026-12-22; decided when the owner merges it). §15 has the design. It departs from three things decided before:
+   - **The operator gets rules of its own** beside the ones machinery and go-kubernetes bring (§7.5). Only for what those do not say, such as a setting that a release ignores from then on, and deleted when they do.
+   - **The spec gets a field that configures nothing**, `versions.acknowledged`. The alternative was an annotation bound to a token, as for approvals (§6.3). Those answer what the operator found in the cluster at that moment. This answers a question known before the change is written, and belongs in the pull request that makes it.
+   - **A second command writes into the repository**, `migrate`, beside `bump` (29). The operator in the cluster still changes no spec (14).
+
+   Rejected:
+   - **The operator raising the contract by itself** after an upgrade. It would change the spec, or run something the spec does not say, and it ends the way back to the previous system.
+   - **Refusing every minor until a human confirms it.** One confirmation for a whole release is given without reading. One for each thing that may apply can be answered.
+
+32. **Where Flux applies the repository, the operator opens the pull requests** (asked for by the owner 2026-12-22, who also decided that the operator validates and an optional pod beside it proposes; the rest of the design is decided when it is merged). §16 has it. The way through a release is a series of changes to files, and only the cluster knows which is next. What was decided before and how it stands:
+   - **2, 26: the operator does not choose versions.** It now proposes one. What a cluster runs is still what its spec names, and a human still puts it there, by merging. `autoUpgrade` stays dropped.
+   - **9: delivery-agnostic.** It stays so for everything the operator does to a cluster. Only the proposer knows of Flux, and nothing depends on the proposer.
+   - **14: the operator writes no spec once a cluster is adopted.** It stays so. The proposer has no permission to.
+   - **22: it asks upstream what exists, and nothing else.** That holds for the operator. The proposer also talks to a Git host, from a process of its own, without access to Talos or the secrets bundle.
+   - **29: `bump` in a scheduled job** stays for repositories without the proposer. A repository should have one of the two, or Renovate, for these versions, and not more.
+
+   Rejected:
+   - **In the operator's own process, or a container in its pod.** Simpler to install, and it would put a credential that writes to the repository beside one that owns every node.
+   - **Pushing to the branch Flux reads**, patches included. Unattended merging is the repository's rules to allow, where its owner can see and stop it.
+   - **Flux's image automation** (`ImagePolicy`, `ImageUpdateAutomation`). It sets a marked value to the newest tag. It knows nothing of the order, the checks or the cluster, and cannot make a migration.
+   - **Any Git host from the start, and Argo CD.** The interface leaves room for them; each has to be tested to be supported.
 
 ## 13. Prior art summary
 
@@ -1281,7 +1326,7 @@ This section scopes those. Findings are verified against the Talos 1.14.0 source
 **The switch for the control-plane components (M10b, built).** `spec.observability.controlPlaneMetrics: Enabled` makes the controller manager and the scheduler of every control plane listen on every interface (`bind-address: 0.0.0.0`). Both authenticate and authorize whoever asks, and their probes ask on localhost, so the node's own address alone would not do.
 - It is rendered before the user's layers (`render.Input.ControlPlaneMetrics`), in the form of config the version contract has: the components' own documents from 1.14 on, the v1alpha1 fields before. A config must not have both. A layer of the spec that sets the same argument wins.
 - It goes through a config rollout like any other change, classified as a control-plane restart, and shows up in the diff.
-- **etcd is not part of it** (§12.27): Talos hands etcd its arguments only when it starts it (`T/internal/app/machined/pkg/system/services/etcd.go:111`), and restarts it for no config change. `cluster.etcd.extraArgs.listen-metrics-urls` in a user's layer is applied and takes effect at the node's next reboot.
+- **etcd is not part of it** (§12.27): before 1.15, Talos hands etcd its arguments only when it starts it (`T/internal/app/machined/pkg/system/services/etcd.go:111` in v1.14), and restarts it for no config change. `cluster.etcd.extraArgs.listen-metrics-urls` in a user's layer is applied and takes effect at the node's next reboot.
 - The matching values of kube-prometheus-stack (its controller-manager and scheduler endpoints, `kubeProxy` where there is none) stay with whoever deploys it.
 
 **What is exported (M10a and M10b, built).** `internal/exporter` exports what the operator has written into the status of its resources, and that includes what it read from Talos about each node (below). It is a collector that reads TalosClusters, TalosMachinePools and TalosMachines from the manager's cache when it is scraped, and keeps nothing itself:
@@ -1302,6 +1347,7 @@ Every series of a cluster carries `namespace` and `taloscluster`, and of a machi
 | `operation_machine_info{type,machine}` | The machine whose turn is in flight, from its `preNode` hooks to its `postNode` hooks (§6.4). There only while a turn is. |
 | `operation_failure_info{type,machine,step,reason,hook}`, `operation_failure_timestamp_seconds` | Where a halted operation waits. There only while it is halted. |
 | `cluster_version_info{component,desired,running}`, `cluster_version_plan_steps` | Versions asked for and run, and the upgrades between them (§7.5). |
+| `cluster_next_release_info{component,minor,state}` | Whether the next minor of Talos or Kubernetes can be taken, as `status.readiness` has it (§15.3). |
 | `cluster_etcd_members{role}`, `machine_etcd_member{role}` | Voters and learners, as last observed; for each control plane, whether it is one. |
 | `machine_info{pool,role,node,talos_version,kubelet_version,schematic}`, `machine_phase{phase}`, `machine_condition{…}` | A machine, what its node runs, and its conditions: `NodeObserved` is whether it can be read. |
 | `machine_ready`, `machine_hold`, `machine_config_change_info{class}` | Ready when last read; on hold; a config change that is pending, by class. |
@@ -1414,3 +1460,295 @@ Decided 2026-10-09:
 2. **Superseded 2026-10-11:** there is no snapshot target, because the operator takes no snapshots (§12.23).
 3. **How the bot that proposes bumps is run is the owner's choice.** The repository ships an example configuration, nothing more.
 4. **The `validate` check is meant to be required only for changes touching the Talos CRs,** so that it does not stand in the way of unrelated automation.
+
+---
+
+## 15. Following Talos and Kubernetes releases
+
+Status: **being built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: all of it, in M12 to M16 (§10).
+
+Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
+
+A new **major** version of either is refused (`talos.SupportsTalos`, `plan.KubernetesHops`), and stays refused until upstream says how such an upgrade works. Nothing here is designed for one.
+
+### 15.1 What exists, and where it stops
+
+| Piece | What it does | Where it stops |
+|---|---|---|
+| Compiled-in rules (§7.5) | Which steps Talos allows, which Kubernetes a Talos runs, what a Kubernetes release removed | Nothing about what a Talos release changed. go-kubernetes's list for a new Kubernetes minor can be provisional for a while: in v0.2.46 the one for 1.38 is made from a beta's notes. |
+| `MaxSupportedTalosMinor` | Refuses a Talos newer than the machinery the operator is built with | Raising it takes one line and says nothing of what was looked at. |
+| Rollouts and upgrades (§6.3, §7.3, §7.4) | One node at a time, verified, halted on failure | They verify that a node is healthy, not that what a release changed works. |
+| `versionContract` (§6.1) | Keeps generated config in the format of one Talos minor | It could not be raised. See below, and §15.4 for what M12 changed. |
+| `manager bump` (§7.5) | Writes the next version into the file | It changes the version and nothing else, and cannot read notes. §15.5 has the evaluation. |
+| e2e | Talos from one patch to the next, Kubernetes over a minor | No Talos minor upgrade has run on it. |
+
+**The contract.** From 1.13 to 1.14 most of a control plane's v1alpha1 config moved into documents of its own, and 1.15 moves etcd's. Raising `versionContract` over either renders a config in which the cluster's CAs and identity have left one place and appeared in another. The classifier sees protected values removed and protected documents added, and blocks it (`ProtectedChange`), as it should for anything it cannot tell from a real change. A worker is blocked from 1.13 to 1.14 too. So every cluster stays on the contract it was adopted with, on fields Talos has deprecated, until a release drops them and there is no way forward.
+
+### 15.2 The release record
+
+One record for every Talos and every Kubernetes minor the operator upgrades to, in Go (`internal/releases/talos.go`, `kubernetes.go`), reviewed like code. It holds, for each section of the upstream release notes, a verdict and a sentence of why:
+
+| Verdict | Means | Example (Talos 1.15) |
+|---|---|---|
+| `NotAffected` | Nothing the operator does or a cluster declares depends on it | New `talosctl` commands |
+| `Handled` | The operator had to change, and did; names the test that shows it | Seventeen new document kinds have a class |
+| `Check` | A cluster may have to change something first, and the operator can tell | kube-proxy in IPVS mode without the kernel module that is no longer loaded |
+| `Acknowledge` | A cluster may have to change something first, and the operator cannot tell | Something reads `/etc/kubernetes` from a pod |
+| `Migrate` | Something is to change after the upgrade, by when, and what does it | `.cluster.etcd` to `EtcdCAConfig` and `EtcdMemberConfig` |
+| `Unlisted` | Found by reading the code, and in no section of the notes | |
+
+- **A test holds the range to the records.** `internal/releases/outlines` has the headings of every release's notes with a hash of what is under each. A supported minor without a record, a section no entry names, and an entry whose section is gone fail the build. That is what turns "raise the constant" into "do the review".
+- **`hack/notes/notes.py`** writes the outlines from the notes upstream publishes. `notes.py check` says which sections are new or were changed since they were reviewed, with their text.
+- **What an entry looks at** is Go too: the config a node runs, whether it has Secure Boot on, whether SELinux enforces. It answers yes, no or "not known".
+- **An upgrade over more than one minor** asks for the entries of every minor it passes.
+- **It is not a second compatibility matrix.** §7.5 says the operator keeps no rules of its own beside machinery's and go-kubernetes's, and that stays so for what those know. A record holds only what they do not say. An entry they come to cover is deleted.
+
+### 15.3 The way through an upgrade
+
+1. **Preflight.** Every `Check` of the records on the way runs against the cluster before any node is touched, where the Secure Boot question is asked today (§7.3). A finding refuses the upgrade of every machine (`Incompatible`). A check that could not be read refuses it as well (`Unverified`). The same is asked at rest for the next minor, so that status says what stands in the way before anybody asks for the version (§16.3). One check is the same for every release and catches a class of its own: every node's config is loaded and validated by the newest machinery, which the operator is built with. **Every check is about the config the node runs**, not the one the spec renders: an upgrade changes the system first and the config after it (§7.3), so what the new system starts with is the old config. A repair therefore has to be rolled out before the version is changed, and `validate --base` says so: it asks about the configs of the base.
+2. **Acknowledgements.** An `Acknowledge` entry has a name, such as `talos-1.15/etc-kubernetes`. The upgrade does not start until `spec.versions.acknowledged` lists it. It is in the spec and not an annotation because the spec is what is reviewed in Git, and because `validate` can then say what is missing before the merge. The operator shows an entry only where it may apply. One that could never apply would teach people to acknowledge without reading. Until then the upgrade is held with `AcknowledgementRequired`, and `validate` fails.
+3. **Changes before the upgrade** are ordinary config changes in the old format, rolled out by §6.3 while the cluster still runs the old version.
+4. **The upgrade**, as §7.3 and §7.4 have it.
+5. **Verification** is what it was: a node is verified, and the cluster stays healthy for the soak. A check of its own for an entry was not needed for any release so far, and is not built.
+6. **Changes after the upgrade.** They are due when **every** node runs the new version, and status says which are outstanding (`status.readiness.migrations`, `MigrationsPending`). None blocks an upgrade: no release of Talos has removed what a contract replaces yet. The record of the first one that does needs a `Check` for it.
+
+**A migration ends the way back.** A Talos node keeps its previous system in the other boot slot, and both read the same config. The older one does not know the newer one's documents. So the contract is never raised as part of the upgrade, and the operator waits after the last node (`spec.rollout.migrationDelay`, a day unless set) before it rolls the new minor's contract out (`MigrationDelayed`). It knows when the last node came to a minor only where it saw it: a cluster adopted on 1.14 waits for nothing.
+
+**Kubernetes.** What a minor removed of flags and APIs is go-kubernetes's to say (§7.4), and is asked of the next minor at rest too, every six hours: those checks read from every node and list objects, for an upgrade nobody asked for. The record adds what it does not say. The flags in go-kubernetes's list for 1.38 are held to the sources by a test, because the list was made from a beta.
+
+### 15.4 Raising the contract
+
+Implemented in `internal/classify/moved.go` (what only moved) and `plan.PlanRollout` (when it may start). It is an ordinary config rollout: an owner changes `versionContract`, and each node is tried, verified and confirmed in turn (§8.5.1).
+
+**A protected value may move when it is shown to be the same.** Each value is judged on its own. It has moved when exactly one of the two configs has the document that holds it, and both configs answer the same when asked for it through machinery's interface, which reads either form: the Kubernetes and aggregator authorities with all they accept, the service account's keys, issuers and audiences, the cluster's ID and secret, its name and endpoint, its networks and DNS domain, and the etcd encryption keys with their names. A value that differs, cannot be read, or has no such rule is `ProtectedChange`, as before. There is no override. The images of the Kubernetes components are compared the same way, so another version is still an upgrade.
+
+**What a new contract brings along shows as what it is.** From 1.13 to 1.14:
+
+| What changes | Class | What the owner does |
+|---|---|---|
+| `SecurityProfileConfig` turns workload isolation on, which the container plane reads only when it starts | Boot-time, blocked | Leaves it out, with a layer that deletes the document |
+| The API server no longer reads Secrets that are stored unencrypted. Talos adds the `identity` provider to the old form of the encryption config (`T/internal/app/machined/pkg/controllers/k8s/internal/k8stemplates/apiserver.go:81`) and not to the new one | Unknown | Approves it, once every Secret was written since encryption was on |
+| `EPHEMERAL` is mounted with `secure` | Storage | Approves it |
+| `machine.install` becomes `UnattendedInstallConfig`. Talos installs nothing on a node that is installed, but the next upgrade reads kernel arguments and boot loader settings from the section, and the document has no place for them (`T/cmd/installer/cmd/installer/install.go:76-104`) | None if the disk, image and wipe are the same and nothing is lost. Kernel arguments, extensions, legacy BIOS support or another disk: Boot-time. GRUB's own command line: Unknown | Puts kernel arguments and extensions into the schematic |
+
+**Never newer than the Talos a node runs.** While one node runs an older minor than the contract, no config is rolled out to any (`AwaitingUpgrade`), and `validate` refuses a contract newer than `versions.talos`.
+
+Two things of the first design were dropped. A raise need not be the only change: whatever else the spec changes is classified beside it, and approved or refused for what it is. And it is not held to one minor at a time: the operator cannot see which contract a node's config was generated at, and does not need to, because it compares what the two configs say. A contract can be lowered the same way.
+
+**Layers have to be in the form of the contract.** Talos refuses a config that says something in both forms, so a layer that sets, say, `machine.install.disk` is rewritten in the same change. The machine reports what conflicts and nothing is rolled out. `migrate` writes the contract and leaves such a layer to its owner (§15.5).
+
+**Adoption** takes the contract from the form of the config, not from the Talos version the nodes run: a cluster that was upgraded has configs of the contract it was made with.
+
+Not yet known: whether Talos restarts etcd or an API server when their config moves without changing.
+
+### 15.5 The command line, with Flux
+
+`manager bump` and `manager validate` are for the case where Flux applies the repository the TalosCluster is in (§12.29). Evaluated 2026-12-22, by running them against the real upstream services on the layouts below.
+
+**What works.** With the TalosCluster in a plain file that a Flux Kustomization applies, `bump` does what §7.5 says. Run after run it took a file from Talos 1.13.0 and Kubernetes 1.35.0 to the newest of 1.14 and 1.37, in an order the operator can follow, changing only the version. It stopped at Kubernetes 1.38 and said that Talos 1.14 does not run it. Encrypted Secrets and Flux's own objects next to it are ignored.
+
+**What did not,** and what was done about it:
+
+| Found | What happened | What was done |
+|---|---|---|
+| The version is overridden by a `patches` entry of a Flux Kustomization | It bumps the file, exits 0, and the cluster's version does not change | `--flux-kustomization` builds what Flux builds, and writes where exactly one place changes the result (§16.4) |
+| A Kustomize base and an overlay both name versions | Each file is bumped as a cluster of its own: Talos in the base, where the overlay hides it, and Kubernetes in the overlay | The same. Without the option, two files that name the versions of one cluster are left alone, and it says why |
+| `${TALOS_VERSION}` filled in by `postBuild.substitute` | Refused: "unparsable version" | With the option it says that a substitution sets the version, and where |
+| `versionContract` stays at v1.13 through all of the above | Nothing says so | `bump` says so; `migrate` (below) raises it |
+| `validate` passes a raise of the contract that the operator blocks, a contract newer than the Talos asked for, and `v1.99` | "nothing wrong" | Refuse a contract newer than `versions.talos`; with `--base`, refuse a raise the operator would not take |
+| It reads the file and not the cluster | A bump may land on top of a halted upgrade; the operator does not start it | Stays (§12.29): the operator is the one that holds it |
+| The image tag of the command is written into the workflow | It can differ from the operator in the cluster. An older one offers less; a newer one writes a version the operator refuses | The example reads the tag from the repository's HelmRelease |
+
+**What it became** (`internal/manifests`, `internal/bump`). A patch release goes on as before. For a minor:
+
+- `bump` writes a minor only when those checks that need only the manifests find nothing. It prints the entries to acknowledge and the migrations that are outstanding. It never writes an acknowledgement.
+- `migrate` writes what a record's migrations change: the contract, and a config layer where the record has one that is the same for every cluster (`releases.Entry.Layer`). For 1.14 that is the one that leaves workload isolation out, unless a layer says something about it already. It is held to what `bump` is: every other byte stays, and what it wrote passes `validate`.
+- **It translates no layer of the owner's.** The first design had it rewrite those with an exact counterpart in the new form. A layer is a piece of somebody's text with their comments, and which pieces have a counterpart changes with every release. So where a layer is in the old form, nothing is written, and the problem names it.
+- The operator still writes no spec (§12.14), and neither command reaches a cluster (§12.26). What only a cluster can tell, such as whether every node is on the new version, the operator decides when the change arrives: a migration merged too early waits, and says for what.
+
+For an owner who runs these commands, a minor is then: the operator's release that supports it; a pull request with the changes to make first; one with the version and the acknowledgements; and, a while after the upgrade, one from `migrate`. Where the proposer runs (§16), it opens these itself, and neither command is needed.
+
+### 15.6 The work for each release
+
+| When | What | By |
+|---|---|---|
+| Upstream's first beta | A scheduled job (`.github/workflows/release-watch.yml`) compares the notes with what was reviewed, builds and tests against the pre-release libraries, and keeps one issue: the sections to review, and what broke | the job |
+| Until the release candidate | Verdicts proposed with the upstream passage each rests on; the code that `Handled`, `Check` and `Migrate` entries need | Claude or a contributor |
+| Release candidate | The `Acknowledge` and `Migrate` entries decided. e2e on three control planes: from the previous minor, through the upgrade, to the new contract | the owner; the e2e |
+| Upstream's release | The notes compared with the ones reviewed: a section that is new or changed is in the issue again | the job |
+| After it | The way through on a real cluster, then the operator's release | the owner |
+
+- **Kubernetes comes second.** A Talos minor is supported first, with the Kubernetes it shares with the one before. The new Kubernetes minor is supported when go-kubernetes's list for it is final.
+- **Two Talos minors are supported.** Dropping the older one is a breaking change of the operator, and is refused while a migration to the newer one's contract does not exist.
+- **The scheduled e2e has to be seen to work.** Its run on three control planes failed for three weeks in December 2026 before any test started, on a directory the workflow expected, and nobody was told. The same job puts a scheduled run that failed into its issue.
+- **An issue and not a pull request**, which the first design had. A pull request would need a job that writes to the repository and runs upstream's newest code. The issue is written by a job that runs none of it.
+- **The e2e goes to the newest minor**, release candidates included while there is nothing else: every pull request boots the minor before, is held for the acknowledgements, upgrades, waits for the way back to end, and goes to the new contract and back. The weekly run does it on three control planes, with the newest Kubernetes minor.
+
+### 15.7 Worked example: Talos 1.15
+
+From the notes of v1.15.0-rc.0 (2026-12-09), and from building this repository against its libraries. **It is a first pass, not a review:** the entries that matter most are here, not all of them, and the owner has decided none.
+
+| Notes | Verdict | Why, and what to do |
+|---|---|---|
+| New document kinds | `Handled`, to do | 17 kinds have no class, and `TestEveryDocumentKindOfMachineryHasAClass` names them. `EtcdCAConfig` is Protected. |
+| etcd: lifecycle | `Handled`, to do | **This document becomes wrong.** Talos 1.15 restarts etcd when its image, arguments or listen subnets change; §6.3, §10 and §12.27 rest on it never doing so. A change to etcd's arguments then takes effect in its try, one node at a time. On 1.14 it still does not, so both have to be said while both are supported. |
+| etcd: configuration documents | `Migrate` | `.cluster.etcd` is deprecated. Comes with the contract (§15.4). |
+| Extension services: mount paths | `Check` | A node whose saved config has an invalid path does not load its config at boot. The target's machinery refuses such a config, so the common check of §15.3 is meant to find it; a test has to show that it does. |
+| containerd: configuration version 4 | `Check` | Settings that moved are ignored without an error. Look for the moved sections in `CRICustomizationConfig` and the legacy file. The ones an extension ships cannot be seen: `Acknowledge` where the schematic has extensions. |
+| Kernel: IPVS | `Check` | IPVS is no longer loaded by default. Applies where kube-proxy runs in IPVS mode. An external load balancer in the cluster may use it too: `Acknowledge`. |
+| Extension services: multipath | `Check` | Applies where the schematic has `multipath-tools`: its config moves to an `EtcFileConfig` before the extension is updated. The notes of 1.14 say it too. |
+| Security: `/etc/kubernetes` | `Acknowledge` | Pods can no longer read it where SELinux enforces. |
+| Secure Boot: lockdown | `Acknowledge` | Applies where Secure Boot is on: `integrity` in place of `confidentiality`. The notes of 1.14 say it too, so a cluster on 1.14 may have it already. |
+| Kubernetes: image GC thresholds | `Acknowledge` | A node with a disk more than 75% full removes unused images after the upgrade. |
+| trustd: certificate check | `Migrate` | On workers, only once every control plane runs 1.15. An upgrade takes workers first (§7.3), which is why this belongs after it and not into it. |
+| Disk SMART, workload resources | `Migrate`, optional | Defaults of the new contract. They classify as Unknown until they have a class. |
+| PKI key types | `NotAffected` | Existing clusters keep their CAs. |
+| Virtual machines, BGP, new link kinds, `talosctl` | `NotAffected` | Opt-in, or not used. |
+
+Building against rc.0 needed no change to compile. One test file no longer compiles, and tests that take 1.14 for the newest minor fail. The controller tests and the e2e have not been run against it.
+
+**Since then the review was done**, as the record of 1.15 (`internal/releases/talos.go`), which is what counts. Its verdicts are proposed and the owner's to confirm.
+
+**One from before.** The notes of Talos 1.14 say that etcd may have a partition of its own, and that wiping `EPHEMERAL` then leaves etcd's data. A removal wipes `STATE` and `EPHEMERAL` only (§7.7), so such a control plane may keep the data of the cluster it left. Nothing here had said so. It is what an unread section looks like, and why the record is held by a test.
+
+### 15.8 Release channels
+
+Decided by the owner on 2026-12-22. The operator supports a release while it is a candidate, so that it can be tried and its migrations tested. Most clusters should not follow it there, and must not notice.
+
+`spec.versions.channel` is `Stable` unless set. On it a release candidate does not exist: it is not in `status.versions.available`, `bump` and the proposer do not take it, and a spec or a file that names one is refused. `Candidate` lifts that, for release candidates of Talos and nothing earlier. So while 1.15 is a candidate, a cluster on 1.14 goes on getting the patch releases of 1.14, and is offered 1.15 on the day there is a 1.15.0. Kubernetes has no channel: its candidates are supported by no Talos release.
+
+- What the next minor will ask for is in `status.readiness` on either channel, before there is a release to go to. That is the time to repair something.
+- `v1.15.0` to `v1.15.0-rc.0` is a downgrade, and refused as one.
+- Adoption of a cluster that runs a candidate sets the channel.
+
+---
+
+## 16. Proposing changes to a repository Flux applies
+
+Status: **built** (2026-12-22, §12.32), and not yet used on GitHub itself. It carries §15 out for a cluster whose resources are in Git and applied by Flux.
+
+There the way through a release is a series of changes to files: something to change first, the version, what follows it. The operator knows from the cluster which is next and when it is safe to make. So it opens them as pull requests, one at a time, and a human merges. What is merged reaches the cluster the way everything does, and is rolled out as every change is.
+
+It is an addition. Without it nothing changes: the operator acts on its resources however they were delivered (§12.9), and `bump`, `validate` and `migrate` (§15.5) remain for a repository without it.
+
+### 16.1 The pull requests
+
+| Kind | What it changes | Opened when | Done when |
+|---|---|---|---|
+| **Record** | Writes versions, contract and installer into the TalosCluster's file, where adoption filled them in and Git does not have them | The cluster is adopted. Nothing else can be proposed before it. | Git and the cluster name the same |
+| **Before an upgrade** | One change a `Check` of the next minor asks for, where the rewrite is exact | The next minor is wanted and the check found something | The change is rolled out and the check finds nothing |
+| **Talos** | `versions.talos`, one step | Nothing is open before it, and the cluster is ready (§16.3) | Every node runs it |
+| **After an upgrade** | One `Migrate` entry, the contract among them | Every node runs the new version and the wait of §15.3 is over | The change is rolled out |
+| **Kubernetes** | `versions.kubernetes`, one step | The cluster's Talos runs it, and its checks pass | Every component runs it |
+
+For Talos 1.14 to 1.15 with Kubernetes 1.38 to follow, that is: a pull request for each thing to fix; the newest 1.14 patch; 1.15; Kubernetes 1.38; and, a day or more after Talos, the contract. A migration that is optional is proposed once, and closing it is the answer.
+
+- **One is open at a time** for a cluster, so there is one thing to read and the next is made from what the last one did. A patch release does not wait behind the others: it takes the place of an open pull request for the next minor, which comes back after it, and is opened beside one of another kind.
+- **Merging is the go-ahead. The operator never merges,** and never pushes to the branch Flux reads. An owner who wants patches merged unattended says so in the repository's own rules, by the label each kind carries.
+- **Closing one without merging is a no.** It is not opened again until it would say something else, such as a newer release.
+- **A branch a human pushed to is theirs.** It is not updated or closed any more, and its text says so from the start. A line that was uncommented is such a push.
+- **A release that needs a newer operator** is not proposed. That is said in status. Bumping the operator's own chart is the business of whatever bumps the other charts.
+
+**Acknowledgements** (§15.3) are given in the pull request. The one for the version carries each entry that may apply as a line that is commented out, with why it is asked. A human uncomments it, which GitHub lets them do from a suggested change. Until then `validate` fails on the pull request and says which are missing, and if it is merged anyway the operator does not start the upgrade. The operator never writes one uncommented.
+
+**What it cannot write**, such as a containerd fragment to be translated by hand or a layer that comes from a Secret, is not guessed at. The upgrade is not proposed, and status, a metric and an alert say what to change and where.
+
+### 16.2 A process of its own
+
+Decided by the owner on 2026-12-22: **the operator validates, and an optional companion for Flux proposes.** The operator stays what it is. Where the chart is told to (`flux.enabled`, off by default) it also deploys the companion, the **proposer**: a pod of its own with the same image, `manager propose`. What it changes is files in the repository, through pull requests, and never an object in the cluster.
+
+| | Says | Does not |
+|---|---|---|
+| Operator | whether a version can be reached, what stands in the way of the next one, whether the last change worked; and refuses what cannot work, whoever asked for it | know of Flux, Git or the proposer |
+| Proposer | which change to the files comes next, as a pull request | decide whether an upgrade is safe: it reads that from the operator's status |
+
+With the switch off, none of it is installed: no pod, no permission, no `TalosProposer` kind.
+
+It is a pod and not a second container in the operator's. Containers of one pod share its ServiceAccount, its network and its life, and the permissions are what is to be kept apart. It would also run once for each of the operator's two replicas.
+
+The operator holds `os:admin` on every node and the cluster's CA keys, and talks to nothing outside but the catalog (§7.5). A credential that writes to a repository, a connection to a Git host, and a parser for whatever that repository holds do not belong in that process. Nor does the operator need them: what it works out is in status.
+
+| | Operator | Proposer |
+|---|---|---|
+| Talos API, secrets bundle | yes | no |
+| Kubernetes | as now | reads the operator's kinds, and the one Kustomization and GitRepository named; writes its own status |
+| Secrets | as now | none through the API; its own credential is mounted |
+| Outside the cluster | the catalog, where switched on | the Git host's API, and the catalog |
+| If it is down | nothing is rolled out | nothing is proposed |
+
+**No gate, planner or operation of the operator ever asks the proposer or the Git host.** A cluster whose Git host is down is run as well as one without.
+
+**What the credential can do** is the largest risk this adds: whoever writes to the branch Flux applies decides what every cluster it feeds runs.
+- A GitHub App installed on the one repository, with write access to contents and pull requests. Not Flux's own credential, which should only read.
+- The branch has to be protected so that the App cannot push to it. The proposer asks GitHub whether the branch is protected, or has a rule that asks for pull requests, and opens nothing when it has neither. It cannot see who may get around that, so the guide says what to set.
+- The credential goes to the API of the host the GitRepository is on, and nowhere else: not to another host the spec names, nor along with a redirect.
+- It changes only the operator's own objects, in files the Kustomization is built from (§16.4), and never anything under `.github/`.
+- It takes no orders from the repository. Whether a pull request is open, merged or closed is all it reads of one; comments and descriptions are not read.
+
+**What a pull request says** may be public, and stays in its history. It names versions, entries, files and what upstream says of each. It never has a node's name or address, a value of a machine config beside the lines it changes, or an error from a node. "Two machines are concerned, see the TalosCluster's status" is how it points there.
+
+### 16.3 When the cluster is ready
+
+The operator answers this, in status, whether there is a proposer or not (`status.readiness`): for the next minor of Talos and of Kubernetes it supports, what its preflight finds now, which entries would have to be acknowledged, and which migrations are outstanding. Today a check runs once the spec already asks for the version, which is too late to open a pull request about what it finds. This is the same preflight, asked early and at rest: a few times a day, and written only when the answer changed. It allows nothing. The upgrade asks everything again when it starts.
+
+The proposer opens a pull request for a version only when:
+- the readiness is known, and nothing in it is open but acknowledgements;
+- the cluster is adopted, healthy, and at rest: no operation in flight or halted, and `VersionsReachable` true;
+- Flux has caught up: the Kustomization is Ready, not suspended, and what the repository says is what the cluster has;
+- the release has been known for `minimumAge`. No upstream says when a release came out, which is why `bump` cannot wait (§12.29). The proposer runs all the time and remembers when it first saw one.
+
+This is what `bump` in a scheduled job cannot do. It sees a file; the proposer sees whether the last change arrived and worked.
+
+### 16.4 Finding what to edit
+
+A version may be in the TalosCluster's file, an overlay, a patch in the Kustomization or a substitution, and §15.5 shows what editing without knowing does. So the proposer builds what Flux builds, with Flux's own library, and lets the result decide:
+
+1. **Read** the tree at the head of the branch, through the Git host's API.
+2. **Build** the Kustomization's path, with its patches, components and substitutions. Whatever our resources name in the result has to be what the cluster has. If it is not, somebody else is changing it or Flux has not caught up, and nothing is proposed.
+3. **Edit** a candidate: a place under the path, or in a base it refers to, where the value is written. Every other byte stays, as with `bump`.
+4. **Build again.** The one difference in the result must be the one intended. A candidate that changes nothing is overridden; one that changes more is shared with another cluster. Exactly one has to remain. With none or several nothing is proposed, and status names the files.
+5. **Check** the result as `validate` does, then commit, on a branch named for the cluster and the change.
+
+The build runs no plugins and fetches nothing: a tree with a remote base is refused. Encrypted Secrets are not decrypted. A substitution that comes from a Secret is refused if one of our resources uses it. A value written in the Flux Kustomization itself lives under another Kustomization's path, and is refused in the first version.
+
+`bump` and `migrate` use the same code, with a file that holds the Flux Kustomization in place of the cluster (`--flux-kustomization`). That is what fixes the first two rows of §15.5.
+
+### 16.5 The resource
+
+```yaml
+apiVersion: talos.jarensaa.github.io/v1alpha1
+kind: TalosProposer
+metadata: {name: my-cluster, namespace: talos-operator}
+spec:
+  clusterRef: {name: my-cluster}
+  flux:
+    kustomizationRef: {name: my-cluster, namespace: flux-system}  # repository, branch and path come from it
+  github:
+    apiURL: https://api.github.com       # the default; its host has to be the repository's
+    app: {appID: 1, installationID: 1}   # its key is mounted by the chart
+  propose:
+    record: true
+    migrations: true
+    talos: {upTo: Minor, minimumAge: 72h}        # None | Patch | Minor
+    kubernetes: {upTo: Minor, minimumAge: 72h}
+  suspend: false
+status:
+  next: {kind: BeforeUpgrade, to: talos-1.15/ipvs-kube-proxy}    # and waitingFor, while it is not open
+  open: [{kind: BeforeUpgrade, to: talos-1.15/ipvs-kube-proxy, url: …}]
+  declined: []
+  firstSeen: []
+  conditions: [Ready, RepositoryWritable, RepositoryMatchesCluster, ActionRequired]
+```
+
+- **A kind of its own**, because a TalosCluster says what a cluster is, and this says how changes to that reach a human. It also keeps the proposer from ever writing to the TalosCluster, whose status holds the lock (§8.1).
+- **The Kustomization is named and not looked for.** Flux labels what it applies, but its documentation of the Kustomization does not promise those labels.
+- **Nothing hangs on its status.** Which pull requests exist is asked of the Git host, by branch name. What only status knows is when a release was first seen, and losing that costs a wait.
+- **GitHub first**, behind an interface that has what is needed and no more: read a tree, commit to a branch, open, update, close and find a pull request. Commits are made through the API as the App, with no author set, which is what GitHub signs. An App's pull requests also start the repository's workflows, `validate` among them.
+
+### 16.6 What has to be shown
+
+- **The editing**, as tables: the layouts of §15.5, a base shared by two clusters, a substitution, comments and quotes. For each, the file that changes or the refusal.
+- **The order**, as a pure planner like every other (`internal/plan`): from status, the open pull requests and the releases, the one thing to do. Checked over every combination: never two for a version, never one while an operation is in flight or halted, never one that was declined.
+- **What it says**: no pull request, commit or log has a node's name, an address or a value from a Secret.
+- **The whole way**, against a stand-in that serves the part of GitHub's API that is used from a real Git repository (`internal/githost/githosttest`): record, patch, repair, Talos, Kubernetes, contract, with the test merging.
+- **On QEMU**, with Flux in the cluster and the same stand-in: the record, which changes nothing, and the contract, which is rolled out. The versions are not raised that way there, because what is newest is upstream's to say and changes under the suite. Against GitHub itself it is shown on a real repository by its owner: a job on pull requests may hold no credential.

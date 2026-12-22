@@ -1,0 +1,91 @@
+{
+  "product": "kubernetes",
+  "minor": "1.38",
+  "source": "1.38.0",
+  "sections": [
+    {
+      "section": "#142955",
+      "title": "Added a Type() method to the kube-scheduler framework interface PreemptionVictim and replaced Preemp",
+      "sha256": "31dba20b0548c924ff99e15d4db9713b531083fcdb353c8c114c0ba85831a0c4",
+      "reviewed": "31dba20b0548c924ff99e15d4db9713b531083fcdb353c8c114c0ba85831a0c4"
+    },
+    {
+      "section": "#143796",
+      "title": "Changed k8s.io/kube-scheduler/framework.PodGroupSchedulingFunc to accept a PodGroupCycleState parame",
+      "sha256": "47afc6dbac2014762811cf83906d7e8e37440783e7f6b59d6ff2e9f54033ebe2",
+      "reviewed": "47afc6dbac2014762811cf83906d7e8e37440783e7f6b59d6ff2e9f54033ebe2"
+    },
+    {
+      "section": "#143221",
+      "title": "Changed kubelet to reject env-file entries with a hash immediately after a closing single quote, suc",
+      "sha256": "b6926591353c4645077dc99290510716f93e577142133847cda6e636d5a3810c",
+      "reviewed": "b6926591353c4645077dc99290510716f93e577142133847cda6e636d5a3810c"
+    },
+    {
+      "section": "#142118",
+      "title": "Changed the PodNominator.NominatedPodsForNode method in the kube-scheduler framework to take a klog.",
+      "sha256": "ba8bd8292c361fb62b53ba76921860d0adc73648e60161551a8a8cf22a41da7c",
+      "reviewed": "ba8bd8292c361fb62b53ba76921860d0adc73648e60161551a8a8cf22a41da7c"
+    },
+    {
+      "section": "#144030",
+      "title": "Changed the kubelet resource metrics node_memory_working_set_bytes, pod_memory_working_set_bytes, an",
+      "sha256": "5ca8513554c85c28c9115684e51c25a4d33ba267c78d166cc59de544e260144f",
+      "reviewed": "5ca8513554c85c28c9115684e51c25a4d33ba267c78d166cc59de544e260144f"
+    },
+    {
+      "section": "#141345",
+      "title": "Fixed several bugs in the ID range handling for Pods using user namespaces (spec.hostUsers: false). ",
+      "sha256": "339a1bbadcb5746222bb22ff19849f2c499f4157f7791a62cdcdb4f976e09ef8",
+      "reviewed": "339a1bbadcb5746222bb22ff19849f2c499f4157f7791a62cdcdb4f976e09ef8"
+    },
+    {
+      "section": "#140256",
+      "title": "Graduated DRA device taints and device taint rules to GA, and locked the DRADeviceTaints and DRADevi",
+      "sha256": "ab0c523b6219c28f8ab7d47b882d5ed3e3a2987719ed794405c8a2c0b32b7b39",
+      "reviewed": "ab0c523b6219c28f8ab7d47b882d5ed3e3a2987719ed794405c8a2c0b32b7b39"
+    },
+    {
+      "section": "#142768",
+      "title": "Promoted the DRANodeAllocatableResources feature to Beta. It is disabled by default in v1.38 and ena",
+      "sha256": "6b734e16f4a6d4ce47b99c1aed5f9c7d053dd13975569888203a05cbbfb0947d",
+      "reviewed": "6b734e16f4a6d4ce47b99c1aed5f9c7d053dd13975569888203a05cbbfb0947d"
+    },
+    {
+      "section": "#141741",
+      "title": "Removed the PodSchedulingReadiness feature gate from kube-scheduler and related components because t",
+      "sha256": "7eafef5723ef862a9c15285fb90b8f83172d6c08f1980ef2edd57cd5d1fd780a",
+      "reviewed": "7eafef5723ef862a9c15285fb90b8f83172d6c08f1980ef2edd57cd5d1fd780a"
+    },
+    {
+      "section": "#141789",
+      "title": "Removed the SeparateTaintEvictionController feature gate from kube-controller-manager. Remove this g",
+      "sha256": "4120de7fcc6ff5237f5c99311de36454d26b44232802e2f42d64f58c929eed4e",
+      "reviewed": "4120de7fcc6ff5237f5c99311de36454d26b44232802e2f42d64f58c929eed4e"
+    },
+    {
+      "section": "#143180",
+      "title": "Renamed the type label on the Alpha metrics scheduler_queued_entities and scheduler_queue_incoming_e",
+      "sha256": "a9733dddd501b8b53aad600dc6047693bfbefb4087a5e2bc84d2e801586374e5",
+      "reviewed": "a9733dddd501b8b53aad600dc6047693bfbefb4087a5e2bc84d2e801586374e5"
+    },
+    {
+      "section": "#143439",
+      "title": "Updated cel-go to v0.33.0. The module was renamed upstream, so it is imported as cel.dev/cel-go. k8s",
+      "sha256": "fbe7265c03e4e0f161ea96e1f51f3e18feaaf5972f3613785b846a3d82eff1fd",
+      "reviewed": "fbe7265c03e4e0f161ea96e1f51f3e18feaaf5972f3613785b846a3d82eff1fd"
+    },
+    {
+      "section": "#143657",
+      "title": "Updated github.com/go-jose/go-jose/v4 to v4.1.7 to address CVE-2026-116587 and five other advisories",
+      "sha256": "5094b62d7e9e6e4ab8c2f10561c8a35e0acbde4d8806b1a29e8a734137c45d8a",
+      "reviewed": "5094b62d7e9e6e4ab8c2f10561c8a35e0acbde4d8806b1a29e8a734137c45d8a"
+    },
+    {
+      "section": "#143357",
+      "title": "Promoted the kube-apiserver metric apiserver_admission_webhook_request_total to Beta. Added apiserve",
+      "sha256": "062084f91e029a2b56b594449ee62215e7a0c19c229903acaa89cee9e5d8432a",
+      "reviewed": "062084f91e029a2b56b594449ee62215e7a0c19c229903acaa89cee9e5d8432a"
+    }
+  ]
+}

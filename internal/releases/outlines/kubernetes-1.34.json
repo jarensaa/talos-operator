@@ -1,0 +1,31 @@
+{
+  "product": "kubernetes",
+  "minor": "1.34",
+  "source": "1.34.0",
+  "sections": [
+    {
+      "section": "#131845",
+      "title": "For metrics apiserver_cache_list_fetched_objects_total, apiserver_cache_list_returned_objects_total,",
+      "sha256": "8946832b98776bab47433622cef789153bff9df4a8cd55252465b3005761c983",
+      "reviewed": "8946832b98776bab47433622cef789153bff9df4a8cd55252465b3005761c983"
+    },
+    {
+      "section": "#130161",
+      "title": "Kubelet: removed the deprecated flag --cloud-config from the command line. ([#130161](https://github",
+      "sha256": "18d6df6cd1a908ebc13860dc8fdd6b54f6a6ed91f207d692552029a079f04cf4",
+      "reviewed": "18d6df6cd1a908ebc13860dc8fdd6b54f6a6ed91f207d692552029a079f04cf4"
+    },
+    {
+      "section": "#131837",
+      "title": "Static pods that reference API objects were denied admission by the kubelet so that static pods woul",
+      "sha256": "1707eaf774c15a77dd401aaff0ca4f6fc17fccae16d097e9cc23c3ac51513051",
+      "reviewed": "1707eaf774c15a77dd401aaff0ca4f6fc17fccae16d097e9cc23c3ac51513051"
+    },
+    {
+      "section": "#130720",
+      "title": "The Scheduling Framework exposed NodeInfos to the PreFilter plugins. The PreFilter plugins now accep",
+      "sha256": "73c5df07ed39e7a1a817489194f9cbb5c48124440f4af75818de2ee527f8ef22",
+      "reviewed": "73c5df07ed39e7a1a817489194f9cbb5c48124440f4af75818de2ee527f8ef22"
+    }
+  ]
+}

@@ -262,6 +262,8 @@ type UpgradeSettings struct {
 	Skipped, Aborted map[string]string
 	// NoBackup says why there is no recent backup of etcd although spec.backup asks for one.
 	NoBackup string
+	// Release is what the releases on the way ask of the machines that are pending.
+	Release Release
 	// Policy is the user's rollout policy as it stands now (docs/scope.md §6.4).
 	Policy Policy
 }
@@ -339,10 +341,15 @@ func PlanUpgrade(machines []UpgradeMachine, s UpgradeSettings, p Pass) Upgrade {
 		unverified = block{BlockUnverified, strings.Join(unasked, "; ")}
 	}
 
+	refused, unread, unacknowledged := s.Release.blocks()
+
 	out.Change = fingerprint(lines)
 	out.BlockReason, out.BlockMessage = firstBlock(
 		incompatibleBlock(problems),
+		refused,
 		unverified,
+		unread,
+		unacknowledged,
 		s.Policy.block(),
 		staleBlock(stale),
 		abortedBlock(out.AbortStands, "the upgrade to this installer"),

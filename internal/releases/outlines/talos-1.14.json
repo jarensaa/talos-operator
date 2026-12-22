@@ -1,0 +1,232 @@
+{
+  "product": "talos",
+  "minor": "1.14",
+  "source": "v1.14.0",
+  "sections": [
+    {
+      "section": "Component Updates",
+      "sha256": "a27ee86f980405169f7b079d0a1abb8fb1030a628ae8b6f92862278ea6f8799d",
+      "reviewed": "a27ee86f980405169f7b079d0a1abb8fb1030a628ae8b6f92862278ea6f8799d"
+    },
+    {
+      "section": "XFS scrub",
+      "sha256": "aab1f68b2cbf34081f361e768515fadaacdfdfa53c1753ddd299a08af64090a1",
+      "reviewed": "aab1f68b2cbf34081f361e768515fadaacdfdfa53c1753ddd299a08af64090a1"
+    },
+    {
+      "section": "XFS Allocation Group Geometry",
+      "sha256": "56f95c75d8a459fc111f1b751ee436c149f307e428e670d0574c6828bda7c61a",
+      "reviewed": "56f95c75d8a459fc111f1b751ee436c149f307e428e670d0574c6828bda7c61a"
+    },
+    {
+      "section": "EtcFileConfig",
+      "sha256": "7058e019bd16ae8509cafc07fa8d03013f387333290617c411cd9f85f985a4c3",
+      "reviewed": "7058e019bd16ae8509cafc07fa8d03013f387333290617c411cd9f85f985a4c3"
+    },
+    {
+      "section": "Containerd NRI",
+      "sha256": "4f739b6daed0659fe19687bbcd10162a69f3e965a0d52ee09998d48e267429e9",
+      "reviewed": "4f739b6daed0659fe19687bbcd10162a69f3e965a0d52ee09998d48e267429e9"
+    },
+    {
+      "section": "FlexVolume Host Path Removed",
+      "sha256": "12a5848c960f566dea74e34f66fe10e33525d808776553dce2e3556af4dd0ff7",
+      "reviewed": "12a5848c960f566dea74e34f66fe10e33525d808776553dce2e3556af4dd0ff7"
+    },
+    {
+      "section": "CRI Customization Configuration",
+      "sha256": "31ca9ed46dcb873cd4af15b7f7156a364714c76b998894f68503a232e81dc89b",
+      "reviewed": "31ca9ed46dcb873cd4af15b7f7156a364714c76b998894f68503a232e81dc89b"
+    },
+    {
+      "section": "CRI Base Runtime Specification Configuration",
+      "sha256": "d164b473acce7f1ceaeb69fc1878546dce3f972e1d4c1fcdd8b3a95721405fee",
+      "reviewed": "d164b473acce7f1ceaeb69fc1878546dce3f972e1d4c1fcdd8b3a95721405fee"
+    },
+    {
+      "section": "NTS for Time Synchronization",
+      "sha256": "6c094c7614a7d89ba4809a72fd2885907a5f25c30ca9668d1aed43385c1ce299",
+      "reviewed": "6c094c7614a7d89ba4809a72fd2885907a5f25c30ca9668d1aed43385c1ce299"
+    },
+    {
+      "section": "TLS 1.3 Minimum Version",
+      "sha256": "74fa6d3fc3d83ca63190e34d5db3789bb0429bc75c2ff22c723b76ce0d7e4d93",
+      "reviewed": "74fa6d3fc3d83ca63190e34d5db3789bb0429bc75c2ff22c723b76ce0d7e4d93"
+    },
+    {
+      "section": "Default Installer Image",
+      "sha256": "d598d57072b950000148c0896a0677816b35a420ffa9421bc23ca6a56051f7ba",
+      "reviewed": "d598d57072b950000148c0896a0677816b35a420ffa9421bc23ca6a56051f7ba"
+    },
+    {
+      "section": "Host DNS Configuration",
+      "sha256": "17ff84f0f047be3e65e0668b548dedb50dd02bb7410930a735bcf803d28ecb76",
+      "reviewed": "17ff84f0f047be3e65e0668b548dedb50dd02bb7410930a735bcf803d28ecb76"
+    },
+    {
+      "section": "HTTP Probe Support",
+      "sha256": "9e632dedd582771ad921c2e08b762fd6bd2221d41f6b3321e4cb7033f02f2782",
+      "reviewed": "9e632dedd582771ad921c2e08b762fd6bd2221d41f6b3321e4cb7033f02f2782"
+    },
+    {
+      "section": "Cluster Discovery",
+      "sha256": "a173939a29ed5ac665a1d5ade264bb207c534c54fb674605af5cb331a8fb2061",
+      "reviewed": "a173939a29ed5ac665a1d5ade264bb207c534c54fb674605af5cb331a8fb2061"
+    },
+    {
+      "section": "Kubernetes Multi-document Configuration",
+      "sha256": "38a96984f0d12584fe7127e085d3f6b5c2db768ea71510b50d704d52b13289ac",
+      "reviewed": "38a96984f0d12584fe7127e085d3f6b5c2db768ea71510b50d704d52b13289ac"
+    },
+    {
+      "section": "DHCP",
+      "sha256": "64fe3384b23f0e5538d8098325aa736e694b09d5ab7bba6d6d040ce25d0c9df2",
+      "reviewed": "64fe3384b23f0e5538d8098325aa736e694b09d5ab7bba6d6d040ce25d0c9df2"
+    },
+    {
+      "section": "Dedicated System Volumes",
+      "sha256": "c4c7029f232df1591938103abaf4845eae609ee5c67c181df68156ddc37e3d1b",
+      "reviewed": "c4c7029f232df1591938103abaf4845eae609ee5c67c181df68156ddc37e3d1b"
+    },
+    {
+      "section": "DNS over TLS (DoT) and DNS over HTTPS (DoH) Support",
+      "sha256": "3f398a8622bcb7541c3165310d4c3ce9c9dd113f425650e529b5a512e0a89e41",
+      "reviewed": "3f398a8622bcb7541c3165310d4c3ce9c9dd113f425650e529b5a512e0a89e41"
+    },
+    {
+      "section": "Image Cache Configuration",
+      "sha256": "0d3a9f714e81997e75dddd69ac29afffd040284af6a88ee51203cf22a4e49d7d",
+      "reviewed": "0d3a9f714e81997e75dddd69ac29afffd040284af6a88ee51203cf22a4e49d7d"
+    },
+    {
+      "section": "Flannel CNI",
+      "sha256": "dd3cf2005b12ab15837932989619c38ab2ac1bdecaa257e25dfa547fc1851505",
+      "reviewed": "dd3cf2005b12ab15837932989619c38ab2ac1bdecaa257e25dfa547fc1851505"
+    },
+    {
+      "section": "etcd",
+      "sha256": "170307c1db14a4ae85a44d171ec87d7e763506022264ed50c850970c58ce49dd",
+      "reviewed": "170307c1db14a4ae85a44d171ec87d7e763506022264ed50c850970c58ce49dd"
+    },
+    {
+      "section": "Btrfs Support",
+      "sha256": "0e52bb282155d53dbc8b558f9da61376b045259cbebcc987a1791962c999c596",
+      "reviewed": "0e52bb282155d53dbc8b558f9da61376b045259cbebcc987a1791962c999c596"
+    },
+    {
+      "section": "ICMP send_redirects Disabled by Default",
+      "sha256": "fc5c363366e3f441df8b8ade80d8587645d73132fbb4af823750a47968f8c1e9",
+      "reviewed": "fc5c363366e3f441df8b8ade80d8587645d73132fbb4af823750a47968f8c1e9"
+    },
+    {
+      "section": "LVM Status",
+      "sha256": "e888f32c26dbcdcfa82b59a86c93d7e9e26a5280cddfa677a4c5d9c3ecbc2379",
+      "reviewed": "e888f32c26dbcdcfa82b59a86c93d7e9e26a5280cddfa677a4c5d9c3ecbc2379"
+    },
+    {
+      "section": "Support Bundle Encryption",
+      "sha256": "013bfc945de59c09d752a613d2611eb6e11c871b056289f5d789e8644f4ef83d",
+      "reviewed": "013bfc945de59c09d752a613d2611eb6e11c871b056289f5d789e8644f4ef83d"
+    },
+    {
+      "section": "Native BGP",
+      "sha256": "6d1319a4a6ed9a6201d4e82a2fb04a65233fbd558685f110e3f322a79b4ef8c9",
+      "reviewed": "6d1319a4a6ed9a6201d4e82a2fb04a65233fbd558685f110e3f322a79b4ef8c9"
+    },
+    {
+      "section": "Virtual Ethernet Pairs",
+      "sha256": "c6438e01145705862737d7e6a53be44af11fa25afbc64d8639eea89447a88f4a",
+      "reviewed": "c6438e01145705862737d7e6a53be44af11fa25afbc64d8639eea89447a88f4a"
+    },
+    {
+      "section": "LVM Wipe",
+      "sha256": "9c3ff0e68f93d307611743e6dea978e88df70b2c30289a43e3b825fc4fc7ffa2",
+      "reviewed": "9c3ff0e68f93d307611743e6dea978e88df70b2c30289a43e3b825fc4fc7ffa2"
+    },
+    {
+      "section": "LVM Volume Group Creation",
+      "sha256": "9c8bb2120186d87869905aa066f85f948637f813f16fff162b2f0f79947dad53",
+      "reviewed": "9c8bb2120186d87869905aa066f85f948637f813f16fff162b2f0f79947dad53"
+    },
+    {
+      "section": "LVM Logical Volume Creation",
+      "sha256": "d6a320f191c629632b003b43c73cafa152b370a92e123f52020de6f6006f2d73",
+      "reviewed": "d6a320f191c629632b003b43c73cafa152b370a92e123f52020de6f6006f2d73"
+    },
+    {
+      "section": "RAID Array Creation",
+      "sha256": "4140842d21a1b12904a425db9a862078c0e38a14236beabb30219a4b01412a99",
+      "reviewed": "4140842d21a1b12904a425db9a862078c0e38a14236beabb30219a4b01412a99"
+    },
+    {
+      "section": "Booting from a RAID Array",
+      "sha256": "2cc55a26a28b5059c0b6f3706ae1c7cb4531046bdc96879a99ace0ad1779657d",
+      "reviewed": "2cc55a26a28b5059c0b6f3706ae1c7cb4531046bdc96879a99ace0ad1779657d"
+    },
+    {
+      "section": "Kernel Module Status",
+      "sha256": "2fc18eb7fdcc978fc40fe80541fada5e7da901e168513112d96149bfa5a62117",
+      "reviewed": "2fc18eb7fdcc978fc40fe80541fada5e7da901e168513112d96149bfa5a62117"
+    },
+    {
+      "section": "Kernel Multi-document Configuration",
+      "sha256": "55022e44484d9d28e3836b855fc69022da661a6b1245c9a585f946456c348306",
+      "reviewed": "55022e44484d9d28e3836b855fc69022da661a6b1245c9a585f946456c348306"
+    },
+    {
+      "section": "Udev Rules Multi-document Configuration",
+      "sha256": "ac4999ad1a125749f3df6ed2d8050ed8025c00e99aded2bef35a5c85caf96b31",
+      "reviewed": "ac4999ad1a125749f3df6ed2d8050ed8025c00e99aded2bef35a5c85caf96b31"
+    },
+    {
+      "section": "Apply Configuration Modes",
+      "sha256": "377b9a310eca7fb94cb3c4bc738937887617495bf99acef82e63a08f6231b4bb",
+      "reviewed": "377b9a310eca7fb94cb3c4bc738937887617495bf99acef82e63a08f6231b4bb"
+    },
+    {
+      "section": "Encryption Discards",
+      "sha256": "c5fb150c322cfb4bb41fbb3152cf7855c69070451174b8addce6911c2d0fe11f",
+      "reviewed": "c5fb150c322cfb4bb41fbb3152cf7855c69070451174b8addce6911c2d0fe11f"
+    },
+    {
+      "section": "Filesystem Trim",
+      "sha256": "96e822adad46e8b1a5bf2d9dcdc146cf690b392b7a7630d827021e82022d50e9",
+      "reviewed": "96e822adad46e8b1a5bf2d9dcdc146cf690b392b7a7630d827021e82022d50e9"
+    },
+    {
+      "section": "Unattended Install Configuration",
+      "sha256": "c28bb1aeb0404b99533171a572074407dc03a3795cd71dd45a32d0e8789796cf",
+      "reviewed": "c28bb1aeb0404b99533171a572074407dc03a3795cd71dd45a32d0e8789796cf"
+    },
+    {
+      "section": "Workload Isolation (sandboxd)",
+      "sha256": "c0e45fb682255a627f38441cc91c84951404b5af560d0798e931426a94d5a668",
+      "reviewed": "c0e45fb682255a627f38441cc91c84951404b5af560d0798e931426a94d5a668"
+    },
+    {
+      "section": "In-tree Volume Plugins Deprecated",
+      "sha256": "5f50eec74d9d48f900156e3b22681cca1a98ef5a534b67c113ac10ee85006e2a",
+      "reviewed": "5f50eec74d9d48f900156e3b22681cca1a98ef5a534b67c113ac10ee85006e2a"
+    },
+    {
+      "section": "Secure Boot images no longer have lockdown=confidentiality enabled by default",
+      "sha256": "e5aff121b9666f6ded60a53f3dab42e675e6aebb14050a57c4efae09aa569b75",
+      "reviewed": "e5aff121b9666f6ded60a53f3dab42e675e6aebb14050a57c4efae09aa569b75"
+    },
+    {
+      "section": "Extension Service Configuration",
+      "sha256": "1858f357b6c0570fa9f047db0dbca83f3ca163f5962707b9da4c381b00577dd7",
+      "reviewed": "1858f357b6c0570fa9f047db0dbca83f3ca163f5962707b9da4c381b00577dd7"
+    },
+    {
+      "section": "Multipath Configuration",
+      "sha256": "a5d04979b081ba4f75c2b9debfe2aa1d77e64371d733ce774b1353ea314c2b28",
+      "reviewed": "a5d04979b081ba4f75c2b9debfe2aa1d77e64371d733ce774b1353ea314c2b28"
+    },
+    {
+      "section": "Unified --namespace Flag",
+      "sha256": "56d45548b2eac5c3e580d914f758f675cd6f2ec1804fd92408ac69d3282b9569",
+      "reviewed": "56d45548b2eac5c3e580d914f758f675cd6f2ec1804fd92408ac69d3282b9569"
+    }
+  ]
+}

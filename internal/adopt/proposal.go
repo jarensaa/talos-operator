@@ -181,6 +181,11 @@ func clusterSpec(current *talosv1alpha1.TalosCluster, in derive.Inputs, layers d
 		Config: inline(layers.All),
 	}
 
+	// A cluster that runs a release candidate is one that takes them.
+	if strings.Contains(talosTag, "-") {
+		spec.Versions.Channel = talosv1alpha1.ChannelCandidate
+	}
+
 	if in.DNSDomain != render.DefaultDNSDomain {
 		spec.ConfigGeneration.Options = &talosv1alpha1.GenerationOptions{DNSDomain: in.DNSDomain}
 	}

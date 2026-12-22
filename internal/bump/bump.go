@@ -25,25 +25,36 @@ limitations under the License.
 package bump
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/version"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
+	"github.com/jarensaa/talos-operator/internal/adopt"
 	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/plan"
+	"github.com/jarensaa/talos-operator/internal/releases"
 	"github.com/jarensaa/talos-operator/internal/talos"
 	"github.com/jarensaa/talos-operator/internal/validate"
 )
 
 // Options says what to bump.
 type Options struct {
-	// Paths are the files and directories that hold the manifests.
+	// Paths are the files and directories that hold the manifests. With Flux it is one directory,
+	// the root of the repository.
 	Paths []string
+	// Flux builds the manifests as a Flux Kustomization does. Nil takes the files for what they say.
+	Flux *manifests.Flux
 	// Source answers what exists upstream. There is no bumping without one.
 	Source catalog.Source
 	// Talos and Kubernetes say which of the two may be bumped. Neither means either.
@@ -58,10 +69,16 @@ type Options struct {
 
 // Outcome is what a run did about one TalosCluster.
 type Outcome struct {
-	// Object is the cluster, such as "TalosCluster default/my-cluster", and File where it is.
+	// Object is the cluster, such as "TalosCluster default/my-cluster", and File where it is, or
+	// where it was changed.
 	Object, File string
 	// Step is the bump that was written, or that a dry run would write. Nil when there is none.
 	Step *plan.VersionStep
+	// Migrated is what Migrate wrote, and Migrations what is left to follow the last upgrade.
+	Migrated, Migrations []string
+	// Acknowledge names what the release asks for and a human has to look at. The upgrade waits
+	// until spec.versions.acknowledged lists each, which is theirs to write.
+	Acknowledge []validate.Finding
 	// Held says what was not taken although nothing is wrong: a release this operator does not
 	// upgrade to, or one whose turn has not come.
 	Held []string
@@ -81,18 +98,142 @@ type Result struct {
 	NotChecked []validate.Finding
 }
 
-// Run bumps every TalosCluster under the paths by one step and returns what it did. An error is
-// a failure to read or write the manifests.
+// Run bumps every TalosCluster the files hold by one step and returns what it did. An error is a
+// failure to read, build or write them.
 func Run(ctx context.Context, opts Options) (*Result, error) {
+	return each(ctx, opts, func(w *Writer, repo *manifests.Repository, object manifests.Object, tc *talosv1alpha1.TalosCluster,
+		out *Outcome,
+	) (*manifests.Repository, error) {
+		if tc.Spec.Versions == nil || tc.Spec.Versions.Talos == "" || tc.Spec.Versions.Kubernetes == "" {
+			out.Held = append(out.Held, "it names no versions yet (adoption fills them in), so there is none to bump")
+
+			return repo, nil
+		}
+
+		for _, item := range outstanding(tc) {
+			out.Migrations = append(out.Migrations, item.Message)
+		}
+
+		for _, choice := range Next(ctx, opts, tc) {
+			if choice.Held != "" {
+				out.Held = append(out.Held, choice.Held)
+			}
+
+			if choice.Problem != "" {
+				out.Problems = append(out.Problems, choice.Problem)
+			}
+
+			if !choice.Taken() {
+				continue
+			}
+
+			written, err := w.Version(ctx, repo, object, choice.Step)
+			if err != nil {
+				return repo, err
+			}
+
+			if len(written.Problems) > 0 {
+				for _, why := range written.Problems {
+					out.Problems = append(out.Problems, fmt.Sprintf("%s was not written: %s", choice.Step, why))
+				}
+
+				continue
+			}
+
+			step := choice.Step
+			out.Step, out.Acknowledge, out.File = &step, written.Acknowledge, filepath.Join(w.root, written.File)
+
+			return written.Repository, nil
+		}
+
+		return repo, nil
+	})
+}
+
+// Migrate writes what is to follow once the Talos a file names runs on every node: the version
+// contract of that Talos, with the config layers a record says go with it (docs/scope.md §15.5).
+func Migrate(ctx context.Context, opts Options) (*Result, error) {
+	return each(ctx, opts, func(w *Writer, repo *manifests.Repository, object manifests.Object, tc *talosv1alpha1.TalosCluster,
+		out *Outcome,
+	) (*manifests.Repository, error) {
+		for _, item := range outstanding(tc) {
+			written, err := w.Migration(ctx, repo, object, item)
+			if err != nil {
+				return repo, err
+			}
+
+			if len(written.Problems) > 0 {
+				for _, why := range written.Problems {
+					out.Problems = append(out.Problems, fmt.Sprintf("%s was not written: %s", item.ID, why))
+				}
+
+				continue
+			}
+
+			repo, out.File = written.Repository, filepath.Join(w.root, written.File)
+			out.Migrated = append(out.Migrated, item.ID+": "+item.Message)
+		}
+
+		return repo, nil
+	})
+}
+
+// outstanding is what the Talos a cluster's file names asks to be changed after the upgrade to it.
+func outstanding(tc *talosv1alpha1.TalosCluster) []releases.Item {
+	if tc.Spec.Versions == nil {
+		return nil
+	}
+
+	return releases.After(tc.Spec.Versions.Talos, adopt.VersionContract(&tc.Spec))
+}
+
+// open reads and builds what the options name, and returns the directory its files are under.
+func open(ctx context.Context, opts Options) (*manifests.Repository, string, error) {
+	if opts.Flux == nil {
+		tree, err := manifests.ReadFiles(opts.Paths)
+		if err != nil {
+			return nil, "", err
+		}
+
+		repo, err := manifests.Open(ctx, tree, manifests.Plain{})
+
+		return repo, "", err
+	}
+
+	if len(opts.Paths) != 1 {
+		return nil, "", errors.New("with a Flux Kustomization, name one directory: the root of the repository it applies")
+	}
+
+	tree, err := manifests.ReadTree(opts.Paths[0])
+	if err != nil {
+		return nil, "", err
+	}
+
+	repo, err := manifests.Open(ctx, tree, opts.Flux)
+
+	return repo, opts.Paths[0], err
+}
+
+// each checks the files as they are, has fn change them for every TalosCluster in turn, and
+// writes what was changed.
+func each(ctx context.Context, opts Options, fn func(*Writer, *manifests.Repository, manifests.Object,
+	*talosv1alpha1.TalosCluster, *Outcome) (*manifests.Repository, error),
+) (*Result, error) {
 	if opts.Source == nil {
 		return nil, errors.New("which releases exist cannot be asked without a source")
 	}
 
-	result := &Result{}
+	repo, root, err := open(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
 
-	// The manifests as they are come first: a bump on top of something that is wrong would be
+	result := &Result{}
+	w := &Writer{Source: opts.Source, Now: opts.Now, root: root}
+
+	// The manifests as they are come first: a change on top of something that is wrong would be
 	// turned down for that, and would be blamed for it.
-	found, err := validate.Run(ctx, validate.Options{Paths: opts.Paths, Source: opts.Source, Now: opts.Now})
+	found, err := w.check(ctx, repo, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -109,46 +250,40 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return result, nil
 	}
 
-	files, err := validate.Files(opts.Paths)
-	if err != nil {
-		return nil, err
-	}
+	before := repo.Tree
 
-	r := &run{ctx: ctx, opts: opts, edited: map[string][]byte{}}
+	for _, object := range manifests.Clusters(repo.Objects) {
+		tc := &talosv1alpha1.TalosCluster{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, tc); err != nil {
+			return nil, fmt.Errorf("%s: %w", object.Key(), err)
+		}
 
-	for _, file := range files {
-		content, err := os.ReadFile(file) //nolint:gosec // the files the caller named
-		if err != nil {
+		out := Outcome{Object: "TalosCluster " + tc.Name, File: object.File}
+		if tc.Namespace != "" {
+			out.Object = "TalosCluster " + tc.Namespace + "/" + tc.Name
+		}
+
+		if files := twice(repo, object, tc); len(files) > 0 {
+			out.Problems = append(out.Problems, fmt.Sprintf("it names its versions in more than one file (%s), and which of them is applied "+
+				"cannot be told: say which Flux Kustomization applies it (--flux-kustomization)", strings.Join(files, ", ")))
+		} else if repo, err = fn(w, repo, object, tc, &out); err != nil {
 			return nil, err
 		}
 
-		for index := range clusters(content) {
-			// A bump changes no line into two: the clusters of a file stay where they are counted.
-			if edited, ok := r.edited[file]; ok {
-				content = edited
-			}
-
-			outcome, err := r.cluster(file, content, index)
-			if err != nil {
-				return nil, err
-			}
-
-			result.Outcomes = append(result.Outcomes, outcome)
-		}
+		result.Outcomes = append(result.Outcomes, out)
 	}
 
 	if opts.DryRun {
 		return result, nil
 	}
 
-	for _, file := range files {
-		edited, ok := r.edited[file]
-		if !ok {
+	for _, file := range repo.Tree.Files() {
+		if bytes.Equal(repo.Tree[file], before[file]) {
 			continue
 		}
 
 		// The file exists, and keeps the mode it has.
-		if err := os.WriteFile(file, edited, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, file), repo.Tree[file], 0o600); err != nil {
 			return nil, err
 		}
 	}
@@ -156,121 +291,68 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	return result, nil
 }
 
-// run is one Run.
+// twice is the files that name the versions of one cluster, where those are several: a base and
+// an overlay, taken for what they say.
+func twice(repo *manifests.Repository, object manifests.Object, tc *talosv1alpha1.TalosCluster) []string {
+	if object.File == "" || tc.Spec.Versions == nil {
+		return nil
+	}
+
+	var files []string
+
+	for _, other := range manifests.Clusters(repo.Objects) {
+		if _, ok, _ := unstructured.NestedMap(other.Object, "spec",
+			"versions"); ok && other.Key() == object.Key() { //nolint:errcheck // no map is none
+			files = append(files, other.File)
+		}
+	}
+
+	if len(files) < 2 {
+		return nil
+	}
+
+	return files
+}
+
+// Choice is the next release of Talos or of Kubernetes for a cluster.
+type Choice struct {
+	// Step is the way there; its To is empty when there is no newer release.
+	Step plan.VersionStep
+	// Held says why it is not taken although nothing is wrong, and Problem that it could not be
+	// found out.
+	Held, Problem string
+}
+
+// Taken reports whether the release may be written.
+func (c Choice) Taken() bool { return c.Step.To != "" && c.Held == "" && c.Problem == "" }
+
+// Next is what a cluster is bumped to: one choice for each of what the options allow, in the order
+// they are tried. Talos comes first, as it does where the operator could upgrade either
+// (plan.PlanVersions): a newer Talos never runs fewer of the Kubernetes versions still ahead.
+func Next(ctx context.Context, opts Options, tc *talosv1alpha1.TalosCluster) []Choice {
+	r := &run{ctx: ctx, opts: opts}
+
+	var out []Choice
+
+	if opts.Talos || !opts.Kubernetes {
+		c := Choice{Step: plan.VersionStep{Kind: plan.StepTalos, From: tc.Spec.Versions.Talos}}
+		c.Step.To, c.Held, c.Problem = r.nextTalos(tc)
+		out = append(out, c)
+	}
+
+	if opts.Kubernetes || !opts.Talos {
+		c := Choice{Step: plan.VersionStep{Kind: plan.StepKubernetes, From: tc.Spec.Versions.Kubernetes}}
+		c.Step.To, c.Held, c.Problem = r.nextKubernetes(tc)
+		out = append(out, c)
+	}
+
+	return out
+}
+
+// run is one question for the next releases.
 type run struct {
-	ctx  context.Context //nolint:containedctx // lives for one Run
+	ctx  context.Context //nolint:containedctx // lives for one Next
 	opts Options
-	// edited holds the files that were changed, as they are to be written.
-	edited map[string][]byte
-}
-
-// kinds lists what may be bumped, in the order it is tried. Talos comes first, as it does where
-// the operator could upgrade either (plan.PlanVersions): a newer Talos never runs fewer of the
-// Kubernetes versions still ahead.
-func (r *run) kinds() []string {
-	if r.opts.Talos == r.opts.Kubernetes {
-		return []string{plan.StepTalos, plan.StepKubernetes}
-	}
-
-	if r.opts.Talos {
-		return []string{plan.StepTalos}
-	}
-
-	return []string{plan.StepKubernetes}
-}
-
-// cluster bumps the index-th TalosCluster of a file by the first step that can be taken.
-func (r *run) cluster(file string, content []byte, index int) (Outcome, error) {
-	found := clusters(content)[index]
-	tc := found.cluster
-
-	out := Outcome{Object: "TalosCluster " + tc.Name, File: file}
-	if tc.Namespace != "" {
-		out.Object = "TalosCluster " + tc.Namespace + "/" + tc.Name
-	}
-
-	if tc.Spec.Versions == nil || tc.Spec.Versions.Talos == "" || tc.Spec.Versions.Kubernetes == "" {
-		out.Held = append(out.Held, "it names no versions yet (adoption fills them in), so there is none to bump")
-
-		return out, nil
-	}
-
-	for _, kind := range r.kinds() {
-		step := plan.VersionStep{Kind: kind, From: tc.Spec.Versions.Talos}
-		next := r.nextTalos
-
-		if kind == plan.StepKubernetes {
-			step.From, next = tc.Spec.Versions.Kubernetes, r.nextKubernetes
-		}
-
-		var held, problem string
-		if step.To, held, problem = next(tc); held != "" {
-			out.Held = append(out.Held, held)
-		}
-
-		if problem != "" {
-			out.Problems = append(out.Problems, problem)
-		}
-
-		if step.To == "" || held != "" || problem != "" {
-			continue
-		}
-
-		edited, err := found.write(content, kind, step.To)
-		if err != nil {
-			out.Problems = append(out.Problems, fmt.Sprintf("%s was not written: %v", step, err))
-
-			continue
-		}
-
-		refused, err := r.check(file, edited)
-		if err != nil {
-			return out, err
-		}
-
-		if len(refused) > 0 {
-			for _, why := range refused {
-				out.Problems = append(out.Problems, fmt.Sprintf("%s was not written: %s", step, why))
-			}
-
-			continue
-		}
-
-		r.edited[file] = edited
-		out.Step = &step
-
-		break
-	}
-
-	return out, nil
-}
-
-// check runs the validate check on the manifests with one file as it would be written, against
-// the manifests as they are, and returns what it finds wrong.
-func (r *run) check(file string, content []byte) ([]string, error) {
-	edited := map[string][]byte{file: content}
-	for name, other := range r.edited {
-		if name != file {
-			edited[name] = other
-		}
-	}
-
-	found, err := validate.Run(r.ctx, validate.Options{
-		Paths: r.opts.Paths, Base: r.opts.Paths, Edited: edited, Source: r.opts.Source, Now: r.opts.Now,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("%s as it would be written: %w", file, err)
-	}
-
-	var problems []string
-
-	for _, f := range found {
-		if !f.Skipped {
-			problems = append(problems, f.String())
-		}
-	}
-
-	return problems, nil
 }
 
 // nextTalos is the Talos release a cluster is bumped to: the newest of the minor its file names,
@@ -284,7 +366,8 @@ func (r *run) nextTalos(tc *talosv1alpha1.TalosCluster) (to, held, problem strin
 		return "", "it names no Image Factory (configGeneration.installer.factoryURL), so which Talos releases exist was not asked", ""
 	}
 
-	tags, err := r.opts.Source.TalosVersions(r.ctx, gen.Installer.FactoryURL)
+	tags, err := r.opts.Source.TalosVersions(r.ctx, gen.Installer.FactoryURL,
+		tc.Spec.Versions.Channel == talosv1alpha1.ChannelCandidate)
 	if err != nil {
 		return "", "", fmt.Sprintf("which Talos releases exist could not be asked: %v", err)
 	}

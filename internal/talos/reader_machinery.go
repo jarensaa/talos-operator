@@ -76,7 +76,7 @@ func cosiGet[T meta.ResourceWithRD](r *machineryReader, ctx context.Context, nod
 	ctx, cancel := r.callContext(ctx, node)
 	defer cancel()
 
-	res, err := safe.StateGetByID[T](ctx, r.client.COSI, id)
+	res, err := safe.StateGetByID[T](ctx, r.client.State(), id)
 	if err != nil {
 		var zero T
 
@@ -96,7 +96,7 @@ func cosiList[T meta.ResourceWithRD](r *machineryReader, ctx context.Context, no
 	ctx, cancel := r.callContext(ctx, node)
 	defer cancel()
 
-	list, err := safe.StateListAll[T](ctx, r.client.COSI)
+	list, err := safe.StateListAll[T](ctx, r.client.State())
 	if err != nil {
 		return safe.List[T]{}, fmt.Errorf("%s %s: %w", what, node, err)
 	}
@@ -255,7 +255,7 @@ func (r *machineryReader) rawMachineConfig(ctx context.Context, node netip.Addr,
 	ctx, cancel := r.callContext(ctx, node)
 	defer cancel()
 
-	res, err := r.client.COSI.Get(ctx,
+	res, err := r.client.State().Get(ctx,
 		resource.NewMetadata(config.NamespaceName, config.MachineConfigType, id, resource.VersionUndefined),
 		state.WithGetUnmarshalOptions(state.WithSkipProtobufUnmarshal()),
 	)

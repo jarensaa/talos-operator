@@ -1,0 +1,264 @@
+{{- /*
+The proposer (docs/scope.md §16.2): a pod of its own that opens pull requests for a cluster whose
+resources Flux applies from a repository. It has its own ServiceAccount, may read the operator's
+kinds and the two Flux objects named in the values, and writes nothing but the status of a
+TalosProposer. It has no access to a Secret through the API: its one credential is mounted.
+*/ -}}
+{{- if .Values.flux.enabled }}
+{{- $flux := .Values.flux }}
+{{- $name := printf "%s-proposer" (include "talos-operator.fullname" . | trunc 54 | trimSuffix "-") }}
+{{- $labels := printf "app.kubernetes.io/name: %s-proposer\napp.kubernetes.io/instance: %s" (include "talos-operator.name" . | trunc 54 | trimSuffix "-") .Release.Name | fromYaml }}
+{{- $all := merge (dict "helm.sh/chart" (printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_") "app.kubernetes.io/version" .Chart.AppVersion "app.kubernetes.io/managed-by" .Release.Service) $labels }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+rules:
+  - apiGroups: ["talos.jarensaa.github.io"]
+    resources: ["talosclusters", "talosmachinepools", "talosmachines", "talosmachineconfigs", "talosproposers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["talos.jarensaa.github.io"]
+    resources: ["talosproposers/status"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- range $kind, $group := dict "kustomization" "kustomize.toolkit.fluxcd.io" "gitRepository" "source.toolkit.fluxcd.io" }}
+{{- $ref := get $flux $kind }}
+---
+# The one {{ $kind }}, by its name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-{{ lower $kind }}
+  namespace: {{ $ref.namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+rules:
+  - apiGroups: [{{ $group | quote }}]
+    resources: [{{ ternary "kustomizations" "gitrepositories" (eq $kind "kustomization") | quote }}]
+    resourceNames: [{{ required (printf "flux.%s.name is required with flux.enabled" $kind) $ref.name | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-{{ lower $kind }}
+  namespace: {{ $ref.namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-{{ lower $kind }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- if .Values.metrics.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-metrics-auth
+  labels:
+    {{- toYaml $all | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "talos-operator.fullname" . }}-metrics-auth
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+spec:
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 8443
+      targetPort: metrics
+{{- end }}
+{{- $monitoring := .Values.monitoring }}
+{{- if include "talos-operator.monitoring" (dict "ctx" . "name" "monitoring.serviceMonitor.enabled" "setting" $monitoring.serviceMonitor.enabled) }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+    {{- with $monitoring.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  endpoints:
+    - port: metrics
+      scheme: https
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tlsConfig:
+        insecureSkipVerify: true
+      {{- with $monitoring.serviceMonitor.interval }}
+      interval: {{ . }}
+      {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $all | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ $name }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        # Makes the mounted key readable for a user that is not root.
+        fsGroup: 65532
+      containers:
+        - name: proposer
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /manager
+            - propose
+          args:
+            - --watch-namespace={{ .Release.Namespace }}
+            - --github-key-file=/var/run/github/private-key.pem
+            - --metrics-bind-address={{ ternary ":8443" "0" .Values.metrics.enabled }}
+            {{- with .Values.versionSources.kubernetesReleases }}
+            - --kubernetes-releases={{ . }}
+            {{- end }}
+            {{- with $flux.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if or $flux.github.keySecret.caKey $flux.extraEnv }}
+          env:
+            {{- if $flux.github.keySecret.caKey }}
+            # Trusted besides the authorities the image comes with.
+            - name: SSL_CERT_DIR
+              value: /var/run/github-ca
+            {{- end }}
+            {{- with $flux.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: probes
+              containerPort: 8081
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: 8443
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml $flux.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: github
+              mountPath: /var/run/github
+              readOnly: true
+            {{- if $flux.github.keySecret.caKey }}
+            - name: github-ca
+              mountPath: /var/run/github-ca
+              readOnly: true
+            {{- end }}
+            # Where the repository is built.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: github
+          secret:
+            secretName: {{ required "flux.github.keySecret.name is required with flux.enabled" $flux.github.keySecret.name }}
+            defaultMode: 0440
+            items:
+              - key: {{ $flux.github.keySecret.key }}
+                path: private-key.pem
+        {{- with $flux.github.keySecret.caKey }}
+        - name: github-ca
+          secret:
+            secretName: {{ $flux.github.keySecret.name }}
+            items:
+              - key: {{ . }}
+                path: ca.pem
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

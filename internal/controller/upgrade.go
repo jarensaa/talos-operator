@@ -171,6 +171,13 @@ func (r *TalosClusterReconciler) planUpgrade(ctx context.Context, tc *talosv1alp
 	settings := plan.UpgradeSettings{Skipped: holds.Skipped, Aborted: holds.Aborted, Policy: obs.policy}
 	result := plan.PlanUpgrade(planned, settings, passOf(obs))
 
+	// What the releases on the way ask of the machines that are due. It asks nobody anything, so it
+	// is worked out whether or not something else stands in the way.
+	if len(result.Pending) > 0 {
+		settings.Release = releasePreflight(ctx, tc, f, result.Pending)
+		result = plan.PlanUpgrade(planned, settings, passOf(obs))
+	}
+
 	// Asked before anything outside the cluster is: an upgrade that waits for a backup asks nobody.
 	if result.MayStart() {
 		settings.NoBackup = r.noBackup(ctx, tc, talosv1alpha1.OperationTalosUpgrade)

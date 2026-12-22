@@ -80,7 +80,7 @@ func TestE2E(t *testing.T) {
 	// Kubernetes on every node, and takes longer than that on the larger clusters. `go test
 	// -timeout` (Makefile) is the bound that counts.
 	suite, reporter := GinkgoConfiguration()
-	suite.Timeout = 150 * time.Minute
+	suite.Timeout = 270 * time.Minute
 
 	RunSpecs(t, "talos-operator e2e suite", suite, reporter)
 }

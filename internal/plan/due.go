@@ -81,6 +81,10 @@ const (
 	BlockIncompatible = talosv1alpha1.ReasonIncompatible
 	// BlockUnverified: whether a node would boot what its spec asks for could not be told.
 	BlockUnverified = talosv1alpha1.ReasonUnverified
+	// BlockUnacknowledged: the release asks for something that nobody said they looked at.
+	BlockUnacknowledged = talosv1alpha1.ReasonAcknowledgementRequired
+	// BlockMigrationDelayed: a config of a new contract waits until going back is no longer wanted.
+	BlockMigrationDelayed = talosv1alpha1.ReasonMigrationDelayed
 	// BlockNotAtRest: the cluster does not run what its spec asks for, so a machine that is added
 	// would join on something else than its peers run.
 	BlockNotAtRest = talosv1alpha1.ReasonNotAtRest
@@ -109,6 +113,24 @@ func firstBlock(blocks ...block) (string, string) {
 	}
 
 	return "", ""
+}
+
+// Release is what the release records say stands before an upgrade (docs/scope.md §15.3): what has
+// to be changed first, what could not be told, and what a human has to say they looked at. Each
+// refuses the upgrade of every node.
+type Release struct{ Problems, Unread, Unacknowledged []string }
+
+func (r Release) blocks() (incompatible, unread, unacknowledged block) {
+	if len(r.Unread) > 0 {
+		unread = block{BlockUnverified, "what the release asks for could not all be checked: " + strings.Join(r.Unread, "; ")}
+	}
+
+	if len(r.Unacknowledged) > 0 {
+		unacknowledged = block{BlockUnacknowledged, "the release asks for something only you can tell; status.readiness says what each is " +
+			"about, and spec.versions.acknowledged has to list it once you looked: " + strings.Join(r.Unacknowledged, ", ")}
+	}
+
+	return incompatibleBlock(r.Problems), unread, unacknowledged
 }
 
 // staleBlock: nothing starts while a machine cannot be judged.

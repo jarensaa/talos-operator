@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/util/version"
@@ -52,10 +53,37 @@ func TestMaxSupportedMinorMatchesMachinery(t *testing.T) {
 func TestSupportsTalos(t *testing.T) {
 	for tag, want := range map[string]bool{
 		apiVersion: true, "v1.14.0": true, "v1.13.5": true,
-		"v1.12.4": false, "v1.15.0": false, "v2.0.0": false, garbage: false,
+		"v1.12.4": false, "v1.15.0": true, "v1.16.0": false, "v2.0.0": false, garbage: false,
 	} {
 		if got, why := SupportsTalos(tag); got != want {
 			t.Errorf("%s: got %v (%s), want %v", tag, got, why, want)
 		}
+	}
+}
+
+func TestContractProblem(t *testing.T) {
+	const a, b = "node-a", "node-b"
+
+	tests := []struct {
+		name, contract string
+		versions       map[string]string
+		want           string
+	}{
+		{"every node runs it", "v1.14", map[string]string{a: "v1.14.0", b: "v1.14.2"}, ""},
+		{"older than the nodes", "v1.13", map[string]string{a: "v1.14.0"}, ""},
+		{"one node is behind", "v1.14", map[string]string{a: "v1.14.0", b: "v1.13.9"}, "newer than Talos v1.13.9, which node-b runs"},
+		{"a contract no release has", "v1.99", map[string]string{a: apiVersion}, "v1.99 is newer"},
+		// A release candidate of a minor knows the documents of that minor.
+		{"a release candidate", "v1.14", map[string]string{a: "v1.14.0-rc.0"}, ""},
+		{"no version", "v1.14", map[string]string{a: garbage}, "node-a runs Talos"},
+		{"no contract", garbage, nil, "unparsable version contract"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ContractProblem(tt.contract, tt.versions); (got == "") != (tt.want == "") || !strings.Contains(got, tt.want) {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

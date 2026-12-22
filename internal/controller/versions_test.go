@@ -34,7 +34,7 @@ import (
 // installer, a Talos minor this operator does not support, and the newest Kubernetes releases.
 func upstream() *catalog.Fake {
 	return &catalog.Fake{
-		Talos: []string{"v1.13.9", talosVersion, newerTalosVersion, "v1.15.0"},
+		Talos: []string{"v1.13.9", talosVersion, newerTalosVersion, "v1.16.0"},
 		Installers: map[string]bool{
 			schematic + " " + talosVersion: true, schematic + " " + newerTalosVersion: true,
 		},

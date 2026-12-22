@@ -1,0 +1,31 @@
+{
+  "product": "kubernetes",
+  "minor": "1.37",
+  "source": "1.37.0",
+  "sections": [
+    {
+      "section": "#139956",
+      "title": "Graduated the SELinuxMount feature gate to GA. The feature is enabled by default in v1.37, which may",
+      "sha256": "a93143a140511cadd1a7aa02efed302bddb9c1b651ac92c8103e851ea6b68023",
+      "reviewed": "a93143a140511cadd1a7aa02efed302bddb9c1b651ac92c8103e851ea6b68023"
+    },
+    {
+      "section": "#138572",
+      "title": "Converted the DisruptionMode enum field to a struct to support future extensibility. Promoted the sc",
+      "sha256": "5253366953f778a5856c3c3e2b2034017b0ed62465ee3bc83cbdd63f0f8b7887",
+      "reviewed": "5253366953f778a5856c3c3e2b2034017b0ed62465ee3bc83cbdd63f0f8b7887"
+    },
+    {
+      "section": "#117119",
+      "title": "Fixed eventRecordQPS handling in kubelet configuration to treat 0 as unlimited (no rate limit), alig",
+      "sha256": "5b08c278f9e945c7800cf0d3fe5bf5c24626e3afbf90a3cb00ea86008856cd9b",
+      "reviewed": "5b08c278f9e945c7800cf0d3fe5bf5c24626e3afbf90a3cb00ea86008856cd9b"
+    },
+    {
+      "section": "#139837",
+      "title": "Updated the kubelet to log its effective configuration at startup. Because these logs can expose con",
+      "sha256": "0249e34e25294a78e60ed0f6c69540b776ac93bee170891bcf329c0d2bc360f5",
+      "reviewed": "0249e34e25294a78e60ed0f6c69540b776ac93bee170891bcf329c0d2bc360f5"
+    }
+  ]
+}

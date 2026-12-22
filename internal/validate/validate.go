@@ -29,11 +29,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config"
@@ -51,6 +49,7 @@ import (
 	"github.com/jarensaa/talos-operator/internal/catalog"
 	"github.com/jarensaa/talos-operator/internal/controller"
 	"github.com/jarensaa/talos-operator/internal/gates"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/plan"
 	"github.com/jarensaa/talos-operator/internal/talos"
 )
@@ -63,6 +62,9 @@ type Finding struct {
 	Message string
 	// Skipped marks something that was not checked and why. It fails nothing.
 	Skipped bool
+	// Acknowledge names the entry of a release record that somebody has to look at: nothing is
+	// wrong, and the operator does not start the upgrade before spec.versions.acknowledged lists it.
+	Acknowledge string
 }
 
 func (f Finding) String() string { return f.Object + ": " + f.Message }
@@ -75,9 +77,9 @@ type Options struct {
 	// the step from the one to the other is checked: no downgrade, and no version the cluster
 	// could not get to from where the base left it.
 	Base []string
-	// Edited holds what to check in place of a file's own content, by the file's name as Files
-	// lists it: a change that is not written yet. The base is read as it is.
-	Edited map[string][]byte
+	// Built holds the manifests themselves, as documents, in place of Paths, and BaseBuilt in place
+	// of Base: what a repository builds to, or a change that is not written yet.
+	Built, BaseBuilt []manifests.Document
 	// Source answers what exists upstream. Nil checks offline.
 	Source catalog.Source
 	// Now is the clock; nil means time.Now.
@@ -87,8 +89,8 @@ type Options struct {
 	Summary io.Writer
 }
 
-// manifests is what the files hold of the operator's kinds.
-type manifests struct {
+// kinds is what the files hold of the operator's kinds.
+type kinds struct {
 	clusters []*talosv1alpha1.TalosCluster
 	pools    []*talosv1alpha1.TalosMachinePool
 	machines []*talosv1alpha1.TalosMachine
@@ -98,18 +100,22 @@ type manifests struct {
 // Run checks the manifests and returns what it found, problems first. An error is a failure to
 // read them at all.
 func Run(ctx context.Context, opts Options) ([]Finding, error) {
-	loaded, err := load(opts.Paths, opts.Edited)
+	loaded, err := load(opts.Paths, opts.Built)
 	if err != nil {
 		return nil, err
 	}
 
 	if len(loaded.clusters) == 0 {
+		if len(opts.Paths) == 0 {
+			return nil, errors.New("no TalosCluster is among what is built")
+		}
+
 		return nil, fmt.Errorf("no TalosCluster found in %s", strings.Join(opts.Paths, ", "))
 	}
 
-	var base *manifests
-	if len(opts.Base) > 0 {
-		if base, err = load(opts.Base, nil); err != nil {
+	var base *kinds
+	if len(opts.Base)+len(opts.BaseBuilt) > 0 {
+		if base, err = load(opts.Base, opts.BaseBuilt); err != nil {
 			return nil, fmt.Errorf("base: %w", err)
 		}
 	}
@@ -124,7 +130,7 @@ func Run(ctx context.Context, opts Options) ([]Finding, error) {
 	for _, tc := range loaded.clusters {
 		c := &check{ctx: ctx, opts: opts, now: now(), all: loaded, tc: tc, object: "TalosCluster " + named(tc)}
 		if base != nil {
-			c.before = find(base.clusters, tc.Namespace, tc.Name)
+			c.before, c.base = find(base.clusters, tc.Namespace, tc.Name), base
 		}
 
 		c.cluster()
@@ -169,51 +175,24 @@ func find[T client.Object](objects []T, namespace, name string) T {
 	return none
 }
 
-// Files lists the files under paths that Run reads: every .yaml and .yml file, in the order it
-// reads them.
-func Files(paths []string) ([]string, error) {
-	var out []string
+// load reads every YAML document under paths, and those built, and keeps the operator's kinds.
+// Everything else a repository holds next to them is none of this check's business.
+func load(paths []string, built []manifests.Document) (*kinds, error) {
+	out := &kinds{}
 
-	for _, path := range paths {
-		err := filepath.WalkDir(path, func(file string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-
-			if !entry.IsDir() && slices.Contains([]string{".yaml", ".yml"}, filepath.Ext(file)) {
-				out = append(out, file)
-			}
-
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return out, nil
-}
-
-// load reads every YAML document under paths and keeps the operator's kinds. Everything else a
-// repository holds next to them is none of this check's business. A file that edited names is
-// read from there.
-func load(paths []string, edited map[string][]byte) (*manifests, error) {
-	out := &manifests{}
-
-	files, err := Files(paths)
+	tree, err := manifests.ReadFiles(paths)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, file := range files {
-		raw, ok := edited[file]
-		if !ok {
-			if raw, err = os.ReadFile(file); err != nil { //nolint:gosec // the files the caller named
-				return nil, err
-			}
+	for _, file := range tree.Files() {
+		if err := out.add(file, tree[file]); err != nil {
+			return nil, err
 		}
+	}
 
-		if err := out.add(file, raw); err != nil {
+	for _, doc := range built {
+		if err := out.add(doc.From, doc.Content); err != nil {
 			return nil, err
 		}
 	}
@@ -221,7 +200,7 @@ func load(paths []string, edited map[string][]byte) (*manifests, error) {
 	return out, nil
 }
 
-func (m *manifests) add(file string, raw []byte) error {
+func (m *kinds) add(file string, raw []byte) error {
 	reader := utilyaml.NewYAMLReader(bufio.NewReader(bytes.NewReader(raw)))
 
 	for {
@@ -279,9 +258,11 @@ type check struct {
 	ctx    context.Context //nolint:containedctx // lives for one Run
 	opts   Options
 	now    time.Time
-	all    *manifests
+	all    *kinds
 	tc     *talosv1alpha1.TalosCluster
 	before *talosv1alpha1.TalosCluster
+	// base is the manifests before is of; nil when it is.
+	base   *kinds
 	object string
 
 	findings []Finding
@@ -355,6 +336,7 @@ func (c *check) cluster() {
 
 	c.upstream()
 	c.renders()
+	c.releases(versions.Acknowledged)
 }
 
 // versions checks what can be told from the versions the spec names alone. It reports whether
@@ -368,10 +350,24 @@ func (c *check) versions(to talosv1alpha1.Versions) bool {
 		return false
 	}
 
+	if why := to.ChannelProblem(); why != "" {
+		c.problem("versions.talos: %s", why)
+
+		return false
+	}
+
 	if why := talos.RunsKubernetes(want.Talos, want.Kubernetes); why != "" {
 		c.problem("versions: %s", why)
 
 		return false
+	}
+
+	if contract := adopt.VersionContract(&c.tc.Spec); contract != "" {
+		if why := talos.ContractProblem(contract, map[string]string{"the cluster": want.Talos}); why != "" {
+			c.problem("configGeneration.versionContract: %s", why)
+
+			return false
+		}
 	}
 
 	if c.before == nil {
@@ -424,11 +420,13 @@ func (c *check) installers() []adopt.Install {
 	return out
 }
 
-func (c *check) pools() []*talosv1alpha1.TalosMachinePool {
+func (c *check) pools() []*talosv1alpha1.TalosMachinePool { return poolsOf(c.all, c.tc) }
+
+func poolsOf(all *kinds, tc *talosv1alpha1.TalosCluster) []*talosv1alpha1.TalosMachinePool {
 	var out []*talosv1alpha1.TalosMachinePool
 
-	for _, pool := range c.all.pools {
-		if pool.Namespace == c.tc.Namespace && pool.Spec.ClusterRef.Name == c.tc.Name {
+	for _, pool := range all.pools {
+		if pool.Namespace == tc.Namespace && pool.Spec.ClusterRef.Name == tc.Name {
 			out = append(out, pool)
 		}
 	}
@@ -497,90 +495,147 @@ func (c *check) policy() {
 	}
 }
 
+// machine is a machine of the files with the config it renders.
+type machine struct {
+	about, name  string
+	controlPlane bool
+	// raw is the rendered config; nil when it does not render, and problem then says why.
+	raw     []byte
+	problem string
+	// fromSecrets is how many of its config sources come from a Secret, and were left out.
+	fromSecrets int
+}
+
+// reads is what rendering a cluster reads: the shared configs of its files, and a secrets bundle
+// made up for the purpose. Empty with a reason when there can be none.
+func reads(all *kinds, tc *talosv1alpha1.TalosCluster) (reader client.Reader, problem string) {
+	encoded, err := madeUp(adopt.VersionContract(&tc.Spec))
+	if err != nil {
+		return nil, err.Error()
+	}
+
+	ref := tc.SecretsReference()
+
+	return &files{all: all, namespace: tc.Namespace, secret: &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: tc.Namespace, Name: ref.Name},
+		Data:       map[string][]byte{ref.Key: encoded},
+	}}, ""
+}
+
+var (
+	bundlesMu sync.Mutex
+	bundles   = map[string][]byte{}
+)
+
+// madeUp is a secrets bundle of nobody's, to render with at a version contract. Its keys take a
+// while to make and nothing depends on which they are: one is made for all runs of a process.
+func madeUp(versionContract string) ([]byte, error) {
+	contract, err := config.ParseContractFromVersion(versionContract)
+	if err != nil {
+		return nil, fmt.Errorf("configGeneration.versionContract: %w", err)
+	}
+
+	bundlesMu.Lock()
+	defer bundlesMu.Unlock()
+
+	if known, ok := bundles[versionContract]; ok {
+		return known, nil
+	}
+
+	bundle, err := secrets.NewBundle(secrets.NewClock(), contract)
+	if err != nil {
+		return nil, fmt.Errorf("no secrets could be made up to render with: %w", err)
+	}
+
+	encoded, err := adopt.EncodeBundle(bundle)
+	if err != nil {
+		return nil, fmt.Errorf("no secrets could be made up to render with: %w", err)
+	}
+
+	bundles[versionContract] = encoded
+
+	return encoded, nil
+}
+
+// machinesOf renders every machine the files hold of a cluster.
+func machinesOf(ctx context.Context, reader client.Reader, all *kinds, tc *talosv1alpha1.TalosCluster) []machine {
+	var out []machine
+
+	for _, pool := range poolsOf(all, tc) {
+		for _, tm := range all.machines {
+			if tm.Namespace != tc.Namespace || tm.Spec.PoolRef.Name != pool.Name {
+				continue
+			}
+
+			m := machine{about: "TalosMachine " + named(tm), name: tm.Name, controlPlane: pool.Spec.Role == talosv1alpha1.MachineRoleControlPlane}
+			cluster, pool, tm, fromSecrets := withoutSecrets(tc, pool, tm)
+			m.fromSecrets = fromSecrets
+
+			rendering, problem, err := controller.RenderMachine(ctx, reader, cluster, pool, tm)
+			if err != nil {
+				problem = err.Error()
+			}
+
+			if m.problem = problem; problem == "" {
+				m.raw = rendering.Bytes
+			}
+
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
 // renders renders the config of every machine the files hold, with secrets made up for the
 // purpose. It finds a spec that does not render at the versions it names, and a config document
 // Talos does not take, and it asks whether the images of the Kubernetes components the rendered
 // configs name exist: those are what a Kubernetes upgrade pulls. It says nothing about what the
 // change would do to a node: that takes the node's own config, which only the operator sees.
 func (c *check) renders() {
-	spec := &c.tc.Spec
-	pinned := adopt.VersionContract(spec)
-	if pinned == "" {
+	if adopt.VersionContract(&c.tc.Spec) == "" {
 		c.skipped("it names no version contract yet (adoption fills it in), so no config was rendered")
 
 		return
 	}
 
-	contract, err := config.ParseContractFromVersion(pinned)
-	if err != nil {
-		c.problem("configGeneration.versionContract: %v", err)
+	reader, problem := reads(c.all, c.tc)
+	if problem != "" {
+		c.problem("%s", problem)
 
 		return
 	}
-
-	bundle, err := secrets.NewBundle(secrets.NewClock(), contract)
-	if err != nil {
-		c.problem("no secrets could be made up to render with: %v", err)
-
-		return
-	}
-
-	encoded, err := adopt.EncodeBundle(bundle)
-	if err != nil {
-		c.problem("no secrets could be made up to render with: %v", err)
-
-		return
-	}
-
-	ref := c.tc.SecretsReference()
-	reader := &files{all: c.all, namespace: c.tc.Namespace, secret: &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: c.tc.Namespace, Name: ref.Name},
-		Data:       map[string][]byte{ref.Key: encoded},
-	}}
 
 	rendered := 0
 
 	var images []string
 
-	for _, pool := range c.pools() {
-		for _, tm := range c.all.machines {
-			if tm.Namespace != c.tc.Namespace || tm.Spec.PoolRef.Name != pool.Name {
-				continue
-			}
+	for _, m := range machinesOf(c.ctx, reader, c.all, c.tc) {
+		if m.fromSecrets > 0 {
+			c.findings = append(c.findings, Finding{Object: m.about, Skipped: true, Message: fmt.Sprintf(
+				"%d of its config sources come from a Secret, which this check does not have: it was rendered without them, "+
+					"and what they hold was not checked", m.fromSecrets)})
+		}
 
-			about := "TalosMachine " + named(tm)
+		if m.problem != "" {
+			c.findings = append(c.findings, Finding{Object: m.about, Message: "its config does not render: " +
+				m.problem + withoutThem(m.fromSecrets)})
 
-			tc, pool, tm, fromSecrets := withoutSecrets(c.tc, pool, tm)
-			if fromSecrets > 0 {
-				c.findings = append(c.findings, Finding{Object: about, Skipped: true, Message: fmt.Sprintf(
-					"%d of its config sources come from a Secret, which this check does not have: it was rendered without them, "+
-						"and what they hold was not checked", fromSecrets)})
-			}
+			continue
+		}
 
-			rendering, problem, err := controller.RenderMachine(c.ctx, reader, tc, pool, tm)
-			if err != nil {
-				problem = err.Error()
-			}
+		rendered++
 
-			if problem != "" {
-				c.findings = append(c.findings, Finding{Object: about, Message: "its config does not render: " + problem + withoutThem(fromSecrets)})
+		named, err := talos.KubernetesImages(m.raw)
+		if err != nil {
+			c.findings = append(c.findings, Finding{Object: m.about, Message: "its rendered config cannot be read back: " + err.Error()})
 
-				continue
-			}
+			continue
+		}
 
-			rendered++
-
-			named, err := talos.KubernetesImages(rendering.Bytes)
-			if err != nil {
-				c.findings = append(c.findings, Finding{Object: about, Message: "its rendered config cannot be read back: " + err.Error()})
-
-				continue
-			}
-
-			for _, image := range named {
-				if !slices.Contains(images, image) {
-					images = append(images, image)
-				}
+		for _, image := range named {
+			if !slices.Contains(images, image) {
+				images = append(images, image)
 			}
 		}
 	}
@@ -675,7 +730,7 @@ func withoutThem(fromSecrets int) string {
 // files answers the reads of rendering from the manifests: the shared configs they hold, and the
 // one Secret that was made up.
 type files struct {
-	all       *manifests
+	all       *kinds
 	namespace string
 	secret    *corev1.Secret
 }

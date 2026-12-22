@@ -94,6 +94,9 @@ type TalosClusterReconciler struct {
 	// Observations is told when an observation of a cluster finished, which status does not say
 	// of a cluster at rest. Nil means nobody is told.
 	Observations *Observations
+
+	// ahead remembers what a Kubernetes upgrade nobody asked for yet would find (readiness.go).
+	ahead aheadCache
 }
 
 // +kubebuilder:rbac:groups=talos.jarensaa.github.io,resources=talosclusters,verbs=get;list;watch;update;patch
@@ -472,9 +475,9 @@ func observeNodeFacts(ctx context.Context, r talos.Reader, m talos.Member, addr 
 	})
 
 	reads.read("security state", func(ctx context.Context) error {
-		enforced, err := r.SecureBoot(ctx, addr)
+		security, err := r.Security(ctx, addr)
 		if err == nil {
-			facts.secureBoot = &enforced
+			facts.secureBoot, facts.selinuxEnforcing = &security.SecureBoot, &security.SELinuxEnforcing
 		}
 
 		return err

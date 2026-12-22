@@ -1,0 +1,6 @@
+{
+  "product": "kubernetes",
+  "minor": "1.32",
+  "source": "1.32.0",
+  "sections": []
+}

@@ -17,6 +17,9 @@ on:
       worker_memory:
         description: Memory per worker VM
         default: 2GiB
+      kubernetes:
+        description: Kubernetes minor to upgrade to, from the one before (1.37 or 1.38)
+        default: "1.37"
   # Weekly drift check against new Image Factory builds and Talos releases (Monday 03:00 UTC).
   # It runs three control planes, so that shape is exercised without anyone having to remember it.
   schedule:
@@ -28,13 +31,17 @@ on:
 
 concurrency:
   # Runs of different cluster shapes on one ref do not cancel each other.
-  group: e2e-${{ github.ref }}-${{ inputs.controlplanes || (github.event_name == 'schedule' && '3') || '1' }}-${{ inputs.workers || '1' }}
+  group: e2e-${{ github.ref }}-${{ inputs.controlplanes || (github.event_name == 'schedule' && '3') || '1' }}-${{ inputs.workers || '1' }}-${{ inputs.kubernetes || (github.event_name == 'schedule' && '1.38') || '1.37' }}
   cancel-in-progress: true
 
 env:
   TALOSCTL_VERSION: v1.14.2
-  # What the nodes boot, one patch release below what the suite upgrades them to (cluster-up.sh).
-  TALOS_VERSION: v1.14.1
+  # What the nodes boot, one minor below what the suite upgrades them to (cluster-up.sh).
+  TALOS_VERSION: v1.14.9
+  # The Kubernetes upgrade of the suite. The weekly run takes the newest minor there is a record of;
+  # the one of pull requests is refused first, for a flag that 1.37 removed.
+  KUBERNETES_VERSION: ${{ (inputs.kubernetes || (github.event_name == 'schedule' && '1.38') || '1.37') == '1.38' && '1.37.0' || '1.36.0' }}
+  KUBERNETES_UPGRADE_TO: ${{ (inputs.kubernetes || (github.event_name == 'schedule' && '1.38') || '1.37') == '1.38' && '1.38.0' || '1.37.0' }}
   # One control plane and one worker for pull requests: quick, and enough for what every change
   # must show. The weekly run has three control planes.
   CONTROLPLANES: ${{ inputs.controlplanes || (github.event_name == 'schedule' && '3') || '1' }}
@@ -80,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     # A Talos upgrade reboots every node and a Kubernetes upgrade restarts every component on each,
     # and the larger shapes have four nodes.
-    timeout-minutes: 180
+    timeout-minutes: 300
     # Cluster creation needs only QEMU and talosctl, so it starts first in the background; Go setup
     # and test compilation run while the VMs boot, install and bootstrap (~3 minutes).
     steps:
@@ -169,7 +176,11 @@ jobs:
       # runner user.
       - name: Hand Talos assets to the runner user
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.talos-assets.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" ~/.talos/cache ~/.talos/cni/bin
+        # Not every talosctl downloads plugins: a directory that is not there is not handed over.
+        run: |
+          for dir in ~/.talos/cache ~/.talos/cni/bin; do
+            if sudo test -d "$dir"; then sudo chown -R "$(id -u):$(id -g)" "$dir"; fi
+          done
 
       - name: Save Talos assets
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.talos-assets.outputs.cache-hit != 'true'
@@ -211,6 +222,10 @@ jobs:
             kubectl get nodes -o wide > e2e-diagnostics/nodes.txt 2>&1 || true
             kubectl -n talos-operator-e2e get talosclusters,talosmachinepools,talosmachines -o wide \
               > e2e-diagnostics/resources.txt 2>&1 || true
+            kubectl -n talos-operator-e2e logs -l app.kubernetes.io/name=talos-operator-proposer --prefix --tail=-1 \
+              > e2e-diagnostics/proposer.log 2>&1 || true
+            kubectl -n talos-operator-e2e get talosproposers -o yaml > e2e-diagnostics/proposer.yaml 2>&1 || true
+            kubectl -n flux-system get pods,gitrepositories,kustomizations -o wide > e2e-diagnostics/flux.txt 2>&1 || true
             kubectl -n talos-operator-e2e get events --sort-by=.lastTimestamp > e2e-diagnostics/events.txt 2>&1 || true
           fi
           if [ -s .e2e/talosconfig ] && [ -s .e2e/nodes ]; then

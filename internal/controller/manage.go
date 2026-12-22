@@ -61,6 +61,8 @@ func (r *TalosClusterReconciler) manage(ctx context.Context, tc *talosv1alpha1.T
 		return nil
 	}
 
+	r.observeMinor(tc, obs)
+
 	if !meta.IsStatusConditionTrue(st.Conditions, talosv1alpha1.ConditionConfigHandover) {
 		nodes, why := proofGate(tc, obs.facts, obs.unmatched, pools, f.members)
 		problem := &configProblem{metav1.ConditionFalse, talosv1alpha1.ReasonHandoverUnverified, why}
@@ -157,6 +159,10 @@ func (r *TalosClusterReconciler) operate(ctx context.Context, tc *talosv1alpha1.
 		r.planDefragment(ctx, tc, obs, f)
 	}
 
+	if tc.Status.Operation == nil {
+		r.reportReadiness(ctx, tc, obs, f)
+	}
+
 	return nil
 }
 
@@ -167,6 +173,8 @@ func forgetHandover(st *talosv1alpha1.TalosClusterStatus) {
 	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionConfigInSync)
 	// It is worked out only while the cluster is managed, and would otherwise be left looking current.
 	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionInstallerBootable)
+	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionMigrationsPending)
+	st.Readiness = nil
 
 	blocked := meta.FindStatusCondition(st.Conditions, talosv1alpha1.ConditionRolloutBlocked)
 	if blocked != nil && blocked.Reason == talosv1alpha1.ReasonHandoverUnverified {

@@ -196,6 +196,11 @@ func TestPlanRolloutBlocks(t *testing.T) {
 		// An installer the node does not run yet is an upgrade's to bring about, whatever else is set.
 		{"an installer not installed yet", []Machine{changed(w1, false, classify.Installer)}, Settings{Policy: pausedPolicy}, openPass,
 			BlockAwaitingUpgrade, w1},
+		// Configs written for a Talos the nodes do not run are not applied to any of them.
+		{"a contract newer than the nodes", change, Settings{ContractProblem: "too new", Policy: pausedPolicy}, openPass,
+			BlockAwaitingUpgrade, "too new"},
+		{"a contract raised too soon", change, Settings{ContractWait: "too soon", Policy: pausedPolicy}, openPass,
+			BlockMigrationDelayed, "too soon"},
 		// One blocked machine blocks the rollout for all of them.
 		{"protected on one machine", []Machine{changed(w1, false, classify.LiveSafe), changed(cp1, true, classify.Protected)},
 			Settings{}, openPass, BlockProtected, cp1},

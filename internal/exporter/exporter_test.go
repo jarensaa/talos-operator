@@ -60,6 +60,8 @@ type fixture struct {
 	cluster  *talosv1alpha1.TalosCluster
 	pools    []*talosv1alpha1.TalosMachinePool
 	machines []*talosv1alpha1.TalosMachine
+	// proposer is there only where the chart installs one.
+	proposer *talosv1alpha1.TalosProposer
 }
 
 func healthy() *fixture {
@@ -185,6 +187,10 @@ func (f *fixture) objects() []client.Object {
 		out = append(out, tm)
 	}
 
+	if f.proposer != nil {
+		out = append(out, f.proposer)
+	}
+
 	return out
 }
 
@@ -227,7 +233,7 @@ func (s sample) String() string {
 
 // scrape is everything the collector exports, gathered the way the metrics endpoint does it: a
 // collector that exports the same series twice, or one it did not describe, fails here.
-func scrape(t *testing.T, c *Collector) []sample {
+func scrape(t *testing.T, c prometheus.Collector) []sample {
 	t.Helper()
 
 	registry := prometheus.NewPedanticRegistry()

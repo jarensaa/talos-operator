@@ -245,4 +245,4 @@ jobs:
             actions: read
           claude_args: >-
             --allowedTools
-            "Bash(go:*),Bash(gofmt:*),Bash(node:*),Bash(pnpm:*),Bash(helm:*),Bash(make:*),Bash(kubectl kustomize:*),Bash(hack/chart/check.sh:*),Bash(hack/e2e/cluster-down.sh:*),Bash(hack/e2e/cluster-up.sh:*),Bash(hack/e2e/deploy.sh:*),Bash(hack/release/commits.sh:*),mcp__github_ci__get_ci_status,mcp__github_ci__get_workflow_run_details,mcp__github_ci__download_job_log"
+            "Bash(go:*),Bash(gofmt:*),Bash(node:*),Bash(pnpm:*),Bash(helm:*),Bash(make:*),Bash(kubectl kustomize:*),Bash(hack/chart/check.sh:*),Bash(hack/e2e/cluster-down.sh:*),Bash(hack/e2e/cluster-up.sh:*),Bash(hack/e2e/deploy.sh:*),Bash(hack/notes/libraries.sh:*),Bash(hack/release/commits.sh:*),mcp__github_ci__get_ci_status,mcp__github_ci__get_workflow_run_details,mcp__github_ci__download_job_log"

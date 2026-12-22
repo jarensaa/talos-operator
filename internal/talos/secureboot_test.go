@@ -195,12 +195,13 @@ func TestMachineryReadsWhatFirmwareTrusts(t *testing.T) {
 
 		state := runtime.NewSecurityStateSpec(runtime.NamespaceName)
 		state.TypedSpec().SecureBoot = true
+		state.TypedSpec().SELinuxState = runtime.SELinuxStateEnforcing
 		create(t, api, state)
 
 		r := reader(c)
 
-		if enforced, err := r.SecureBoot(ctx, apiNode); err != nil || !enforced {
-			t.Fatalf("Secure Boot: got %t, %v", enforced, err)
+		if got, err := r.Security(ctx, apiNode); err != nil || got != (Security{SecureBoot: true, SELinuxEnforcing: true}) {
+			t.Fatalf("security: got %+v, %v", got, err)
 		}
 
 		db, err := r.SecureBootDB(ctx, apiNode)
@@ -213,7 +214,7 @@ func TestMachineryReadsWhatFirmwareTrusts(t *testing.T) {
 		}
 
 		// Past the Reader, with the raw client: any other file is refused before it is asked for.
-		stream, err := c.MachineClient.Read(client.WithNode(ctx, apiNode.String()), &machineapi.ReadRequest{Path: "/system/state/config.yaml"})
+		stream, err := c.MachineService().Read(client.WithNode(ctx, apiNode.String()), &machineapi.ReadRequest{Path: "/system/state/config.yaml"})
 		if status.Code(err) != codes.PermissionDenied || stream != nil {
 			t.Fatalf("a read of another file must be refused, got %v", err)
 		}

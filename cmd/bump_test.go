@@ -33,11 +33,12 @@ const bumpSchematic = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d
 // The command's contract with the script that runs it: what was written is the whole of standard
 // output, and the exit status says whether the script has something to look at.
 func TestBumpCommand(t *testing.T) {
+	newest := strings.Replace(validCluster, "talos: v1.14.2", "talos: v1.15.0", 1)
 	behind := strings.Replace(validCluster, "talos: v1.14.2", "talos: v1.14.1", 1)
 
 	exists := func(installers ...string) *catalog.Fake {
 		fake := &catalog.Fake{
-			Talos:      []string{"v1.14.1", "v1.14.2", "v1.15.0"},
+			Talos:      []string{"v1.14.1", "v1.14.2", "v1.15.0", "v1.16.0"},
 			Installers: map[string]bool{},
 			Latest:     map[string]string{"1.37": "1.37.1"},
 		}
@@ -75,8 +76,8 @@ func TestBumpCommand(t *testing.T) {
 		{"nothing newer", validCluster, exists("v1.14.2"), bump.Options{PatchOnly: true}, 0, "",
 			"TalosCluster talos-operator/my-cluster: there is no newer release to take", false},
 		// A release this operator does not upgrade to is nobody's failure.
-		{"a release that is held", validCluster, exists("v1.14.2"), bump.Options{}, 0, "",
-			"TalosCluster talos-operator/my-cluster: Talos v1.15.0 exists and is not taken", false},
+		{"a release that is held", newest, exists("v1.15.0"), bump.Options{}, 0, "",
+			"TalosCluster talos-operator/my-cluster: Talos v1.16.0 exists and is not taken", false},
 		{"a release the check turns down", behind, exists("v1.14.1"), bump.Options{Talos: true}, 1, "",
 			"problem: TalosCluster talos-operator/my-cluster: Talos v1.14.1 to v1.14.2 was not written", false},
 		// What was written is to be committed: the run does not fail over the cluster next to it.
@@ -89,12 +90,12 @@ func TestBumpCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := manifests(t, tt.cluster)
+			dir := repositoryOf(t, tt.cluster)
 			tt.opts.Paths, tt.opts.Source = []string{dir}, tt.source
 
 			var stdout, stderr bytes.Buffer
 
-			if got := bumpRun(context.Background(), tt.opts, &stdout, &stderr); got != tt.status {
+			if got := bumpRun(context.Background(), "bump", bump.Run, tt.opts, &stdout, &stderr); got != tt.status {
 				t.Fatalf("exit status %d, want %d\nstdout: %s\nstderr: %s", got, tt.status, stdout.String(), stderr.String())
 			}
 
@@ -121,7 +122,7 @@ func TestBumpCommand(t *testing.T) {
 // What the command makes of its arguments, before it asks anyone anything.
 func TestBumpCommandArguments(t *testing.T) {
 	ctx := context.Background()
-	unreachable := manifests(t, unreachableCluster)
+	unreachable := repositoryOf(t, unreachableCluster)
 
 	tests := []struct {
 		name   string

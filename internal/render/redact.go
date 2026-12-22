@@ -20,10 +20,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	yaml "go.yaml.in/yaml/v4"
 )
+
+const secretField = "secret"
 
 // Redaction is rule-based rather than a list of known secret paths: a list silently leaks when
 // Talos adds a secret-bearing field. Any mapping key that names a credential has its whole value
@@ -31,9 +34,11 @@ import (
 var (
 	sensitiveExact = map[string]bool{
 		"key": true, "keys": true, "crt": true, "auth": true, "ca": true, "cas": true,
-		"acceptedcas": true, "issuingca": true, "token": true, "secret": true,
+		"acceptedcas": true, "issuingca": true, "token": true, secretField: true,
+		// A kubeconfig in a document of its own, such as a webhook's, holds its credentials inline.
+		"kubeconfig": true,
 	}
-	sensitiveSuffixes = []string{"key", "token", "secret", "password", "auth"}
+	sensitiveSuffixes = []string{"key", "token", secretField, "password", "auth"}
 )
 
 func sensitive(name string) bool {
@@ -76,10 +81,14 @@ func redactNode(n *yaml.Node) {
 			redactNode(c)
 		}
 	case yaml.MappingNode:
+		// A document that says of itself that it is secret, as an InlineDataVolumeConfig may, is
+		// replaced whole but for what identifies it.
+		declared := declaresSecret(n)
+
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			key, value := n.Content[i], n.Content[i+1]
 
-			if sensitive(key.Value) {
+			if sensitive(key.Value) || declared && !slices.Contains([]string{"apiVersion", "kind", "name"}, key.Value) {
 				replaceWithHash(value)
 
 				continue
@@ -91,6 +100,17 @@ func redactNode(n *yaml.Node) {
 		// Aliases point at nodes redacted where they are defined.
 	case yaml.ScalarNode:
 	}
+}
+
+func declaresSecret(n *yaml.Node) bool {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		var yes bool
+		if n.Content[i].Value == secretField && n.Content[i+1].Decode(&yes) == nil && yes {
+			return true
+		}
+	}
+
+	return false
 }
 
 func replaceWithHash(n *yaml.Node) {

@@ -1,0 +1,19 @@
+{
+  "product": "kubernetes",
+  "minor": "1.35",
+  "source": "1.35.0",
+  "sections": [
+    {
+      "section": "#133779",
+      "title": "Removed the --pod-infra-container-image flag from kubelet command line. For non-kubeadm clusters, us",
+      "sha256": "cc867ffbdb3e6030745a658913dc45bc7d4b65b90db650c156d9d8ed4753e4be",
+      "reviewed": "cc867ffbdb3e6030745a658913dc45bc7d4b65b90db650c156d9d8ed4753e4be"
+    },
+    {
+      "section": "#134744",
+      "title": "vendor: Updated k8s.io/system-validators to v1.12.1. The cgroups validator now throws an error inste",
+      "sha256": "67b629518992948a827059893c86221fe7baa56f607a973e72e7f7c9e3035438",
+      "reviewed": "67b629518992948a827059893c86221fe7baa56f607a973e72e7f7c9e3035438"
+    }
+  ]
+}

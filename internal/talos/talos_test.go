@@ -49,7 +49,7 @@ var readerMethods = []string{
 	"Diagnostics", "Dmesg", "Links", "Logs", "TimeSynced", "Volumes",
 	// What a node's firmware says about Secure Boot: a resource, and the one file the allowlist
 	// lets MachineService.Read through for.
-	"SecureBoot", "SecureBootDB",
+	"Security", "SecureBootDB",
 }
 
 func TestReaderMethodSetIsReviewed(t *testing.T) {

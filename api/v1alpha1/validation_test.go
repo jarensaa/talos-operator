@@ -690,3 +690,38 @@ func TestRolloutPolicyIsValidated(t *testing.T) {
 		}
 	}
 }
+
+// A release candidate is only taken by a cluster that says it tracks them (docs/scope.md §15).
+func TestReleaseCandidatesNeedTheirChannel(t *testing.T) {
+	ctx := context.Background()
+
+	for i, tt := range []struct {
+		versions talosv1alpha1.Versions
+		want     string
+	}{
+		{talosv1alpha1.Versions{Talos: "v1.14.2", Kubernetes: "1.37.0"}, ""},
+		{talosv1alpha1.Versions{Talos: "v1.15.0-rc.0", Kubernetes: "1.37.0", Channel: talosv1alpha1.ChannelCandidate}, ""},
+		{talosv1alpha1.Versions{Talos: "v1.14.2", Kubernetes: "1.37.0", Channel: talosv1alpha1.ChannelCandidate}, ""},
+		{talosv1alpha1.Versions{Talos: "v1.15.0-rc.0", Kubernetes: "1.37.0"}, "Candidate"},
+		{talosv1alpha1.Versions{Talos: "v1.15.0-rc.0", Kubernetes: "1.37.0", Channel: talosv1alpha1.ChannelStable}, "Candidate"},
+		{talosv1alpha1.Versions{Talos: "v1.15.0-beta.0", Kubernetes: "1.37.0", Channel: talosv1alpha1.ChannelCandidate}, "spec.versions.talos"},
+		{talosv1alpha1.Versions{Talos: "v1.14.2", Kubernetes: "1.38.0-rc.0", Channel: talosv1alpha1.ChannelCandidate}, "spec.versions.kubernetes"},
+		{talosv1alpha1.Versions{Talos: "v1.14.2", Kubernetes: "1.37.0", Acknowledged: []string{"talos-1.15/ipvs"}}, ""},
+		{talosv1alpha1.Versions{Talos: "v1.14.2", Kubernetes: "1.37.0", Acknowledged: []string{"everything"}}, "spec.versions.acknowledged"},
+	} {
+		tc := minimalCluster(fmt.Sprintf("channel-%d", i))
+		tc.Spec.Versions = &tt.versions
+
+		err := k8sClient.Create(ctx, tc)
+		if tt.want != "" {
+			requireRejected(t, err, tt.want)
+		} else if err != nil {
+			t.Errorf("%+v: %v", tt.versions, err)
+		}
+
+		// The check of files without an API server says the same of a pre-release.
+		if offline := tt.versions.ChannelProblem(); (offline != "") != (tt.want == "Candidate") {
+			t.Errorf("%+v: ChannelProblem says %q", tt.versions, offline)
+		}
+	}
+}

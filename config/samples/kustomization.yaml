@@ -4,4 +4,5 @@ resources:
 - talos_v1alpha1_talosmachineconfig.yaml
 - talos_v1alpha1_talosmachinepool.yaml
 - talos_v1alpha1_talosmachine.yaml
+# Only where the proposer is installed: talos_v1alpha1_talosproposer.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples

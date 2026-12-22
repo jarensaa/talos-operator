@@ -276,6 +276,8 @@ type KubernetesSettings struct {
 	Unchecked string
 	// NoBackup says why there is no recent backup of etcd although spec.backup asks for one.
 	NoBackup string
+	// Release is what the release the hop leads to asks of the cluster.
+	Release Release
 	// Policy is the user's rollout policy as it stands now (docs/scope.md §6.4).
 	Policy Policy
 	// Releases chooses the release of a minor on the way to the version asked for (§7.5).
@@ -414,13 +416,18 @@ func PlanKubernetes(machines []KubernetesMachine, s KubernetesSettings, p Pass) 
 		unchecked = block{BlockNotCurrent, "the upgrade could not be checked: " + s.Unchecked}
 	}
 
+	refused, unread, unacknowledged := s.Release.blocks()
+
 	out.BlockReason, out.BlockMessage = firstBlock(
 		downgrade,
 		held,
 		incompatibleBlock(s.Problems),
+		refused,
+		unacknowledged,
 		s.Policy.block(),
 		staleBlock(stale),
 		unchecked,
+		unread,
 		abortedBlock(out.AbortStands, "the upgrade to this version"),
 		backupBlock(s.NoBackup),
 		gateBlock(VerifyGate(p).And(s.Policy.Gates())),

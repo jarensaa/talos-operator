@@ -22,11 +22,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/jarensaa/talos-operator/internal/bump"
 	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 )
 
 const schematic = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
@@ -91,9 +93,9 @@ func read(t *testing.T, dir, name string) string {
 // minor no Talos it knows runs, and an installer for every Talos release.
 func upstream() *catalog.Fake {
 	fake := &catalog.Fake{
-		Talos:      []string{"v1.12.9", "v1.13.4", "v1.13.5", "v1.14.0", "v1.14.1", "v1.14.2", "v1.15.0"},
+		Talos:      []string{"v1.12.9", "v1.13.4", "v1.13.5", "v1.14.0", "v1.14.1", "v1.14.2", "v1.15.0", "v1.16.0"},
 		Installers: map[string]bool{},
-		Latest:     map[string]string{"1.31": "1.31.9", "1.32": "1.32.4", "1.36": "1.36.5", "1.37": "1.37.1", "1.38": "1.38.0"},
+		Latest:     map[string]string{"1.31": "1.31.9", "1.32": "1.32.4", "1.36": "1.36.5", "1.37": "1.37.1", "1.38": "1.38.0", "1.39": "1.39.0"},
 		Tags:       map[string]bool{"v1.31.2": true, "v1.36.2": true, "v1.37.0": true},
 	}
 
@@ -142,8 +144,10 @@ func TestRunAfterRunTakesAClusterToTheNewestReleases(t *testing.T) {
 	for _, want := range []string{
 		"Talos v1.13.4 to v1.13.5",
 		"Talos v1.13.5 to v1.14.2",
+		"Talos v1.14.2 to v1.15.0",
 		"Kubernetes 1.36.2 to 1.36.5",
 		"Kubernetes 1.36.5 to 1.37.1",
+		"Kubernetes 1.37.1 to 1.38.0",
 		"",
 	} {
 		if got := step(t, run(t, bump.Options{Paths: []string{dir}})); got != want {
@@ -153,7 +157,7 @@ func TestRunAfterRunTakesAClusterToTheNewestReleases(t *testing.T) {
 
 	// Nothing but the two versions changed: the comments, the order and the other file are as
 	// they were. The contract is not a version to bump either.
-	want := cluster("my-cluster", "v1.14.2", "1.37.1")
+	want := cluster("my-cluster", "v1.15.0", "1.38.0")
 	want = strings.Replace(want, "versionContract: v1.14", "versionContract: v1.13", 1)
 
 	if got := read(t, dir, "cluster.yaml"); got != want {
@@ -166,8 +170,8 @@ func TestRunAfterRunTakesAClusterToTheNewestReleases(t *testing.T) {
 
 	// What is newer still and not taken is said, with the reason.
 	held := strings.Join(run(t, bump.Options{Paths: []string{dir}}).Outcomes[0].Held, "\n")
-	for _, part := range []string{"Talos v1.15.0 exists and is not taken", "newer than this operator's Talos machinery",
-		"Kubernetes 1.38.0 exists and is not taken", "does not run Kubernetes 1.38.0"} {
+	for _, part := range []string{"Talos v1.16.0 exists and is not taken", "newer than this operator's Talos machinery",
+		"Kubernetes 1.39.0 exists and is not taken", "does not run Kubernetes 1.39.0"} {
 		if !strings.Contains(held, part) {
 			t.Errorf("%q is not said in:\n%s", part, held)
 		}
@@ -188,8 +192,8 @@ func TestTheTwoWaitForEachOther(t *testing.T) {
 		{"Talos first", "v1.14.1", "1.37.0", bump.Options{}, "Talos v1.14.1 to v1.14.2", ""},
 		{"Kubernetes when it is asked for", "v1.14.1", "1.37.0", bump.Options{Kubernetes: true}, "Kubernetes 1.37.0 to 1.37.1", ""},
 		{"Talos when it is asked for", "v1.14.1", "1.37.0", bump.Options{Talos: true}, "Talos v1.14.1 to v1.14.2", ""},
-		{"both asked for is either", "v1.14.2", "1.37.0", bump.Options{Talos: true, Kubernetes: true}, "Kubernetes 1.37.0 to 1.37.1",
-			"Talos v1.15.0 exists and is not taken"},
+		{"both asked for is either", "v1.15.0", "1.37.0", bump.Options{Talos: true, Kubernetes: true}, "Kubernetes 1.37.0 to 1.37.1",
+			"Talos v1.16.0 exists and is not taken"},
 		// Talos 1.14 does not run Kubernetes 1.31, so Kubernetes has to move first.
 		{"a Talos minor waits for Kubernetes", "v1.13.5", "1.31.9", bump.Options{}, "Kubernetes 1.31.9 to 1.32.4",
 			"Talos v1.14.2 exists and is not taken: Talos v1.14.2 does not support Kubernetes 1.31.9"},
@@ -400,7 +404,7 @@ func TestEveryClusterIsBumped(t *testing.T) {
 	both := cluster("cluster-a", "v1.14.1", "1.37.0") + "---\n" + cluster("cluster-b", "v1.14.2", "1.37.0")
 	dir := repository(t, map[string]string{
 		"clusters.yaml": both,
-		"third.yml":     cluster("cluster-c", "v1.14.2", "1.37.1"),
+		"third.yml":     cluster("cluster-c", "v1.15.0", "1.38.0"),
 		"unadopted.yaml": "apiVersion: talos.jarensaa.github.io/v1alpha1\nkind: TalosCluster\n" +
 			"metadata: {name: cluster-d, namespace: talos-operator}\nspec: {}\n",
 	})
@@ -420,7 +424,7 @@ func TestEveryClusterIsBumped(t *testing.T) {
 
 	want := []string{
 		"TalosCluster talos-operator/cluster-a in clusters.yaml: Talos v1.14.1 to v1.14.2",
-		"TalosCluster talos-operator/cluster-b in clusters.yaml: Kubernetes 1.37.0 to 1.37.1",
+		"TalosCluster talos-operator/cluster-b in clusters.yaml: Talos v1.14.2 to v1.15.0",
 		"TalosCluster talos-operator/cluster-c in third.yml:",
 		"TalosCluster talos-operator/cluster-d in unadopted.yaml:",
 	}
@@ -433,7 +437,7 @@ func TestEveryClusterIsBumped(t *testing.T) {
 	}
 
 	if got, want := read(t, dir, "clusters.yaml"),
-		cluster("cluster-a", "v1.14.2", "1.37.0")+"---\n"+cluster("cluster-b", "v1.14.2", "1.37.1"); got != want {
+		cluster("cluster-a", "v1.14.2", "1.37.0")+"---\n"+cluster("cluster-b", "v1.15.0", "1.37.0"); got != want {
 		t.Fatalf("the file is now:\n%s", got)
 	}
 }
@@ -469,5 +473,181 @@ func TestWhatCannotBeReadIsAnError(t *testing.T) {
 	dir := repository(t, map[string]string{"cluster.yaml": cluster("my-cluster", "v1.14.1", "1.37.0")})
 	if _, err := bump.Run(ctx, bump.Options{Paths: []string{dir}}); err == nil {
 		t.Fatal("a run without a source must be an error")
+	}
+}
+
+// A cluster is not taken to a release candidate unless it says it tracks them, however new it is;
+// one that does goes on to the release once that exists.
+func TestReleaseCandidatesAreForWhoTracksThem(t *testing.T) {
+	source := upstream()
+	source.Talos = []string{"v1.14.1", "v1.14.2", "v1.15.0-rc.0", "v1.15.0-rc.1"}
+	source.Installers[schematic+" v1.15.0-rc.1"] = true
+
+	stable := cluster("my-cluster", "v1.14.2", "1.37.1")
+	tracking := strings.Replace(stable, "  versions:\n", "  versions:\n    channel: Candidate\n", 1)
+
+	opts := func(content string) bump.Options {
+		return bump.Options{Paths: []string{repository(t, map[string]string{"cluster.yaml": content})}, Source: source}
+	}
+
+	if got := step(t, run(t, opts(strings.Replace(stable, "v1.14.2", "v1.14.1", 1)))); got != "Talos v1.14.1 to v1.14.2" {
+		t.Fatalf("a patch release of the minor before goes on: got %q", got)
+	}
+
+	if got := step(t, run(t, opts(stable))); got != "" {
+		t.Fatalf("a cluster on stable releases was taken to a candidate: %q", got)
+	}
+
+	next := run(t, opts(tracking))
+	if got := step(t, next); got != "Talos v1.14.2 to v1.15.0-rc.1" {
+		t.Fatalf("got %q", got)
+	}
+
+	// What somebody has to look at first comes with it, and does not stand in the way of writing it.
+	asked := make([]string, 0, len(next.Outcomes[0].Acknowledge))
+	for _, f := range next.Outcomes[0].Acknowledge {
+		asked = append(asked, f.Acknowledge)
+	}
+
+	if strings.Join(asked, " ") != "talos-1.15/ipvs" || len(next.Outcomes[0].Problems) != 0 {
+		t.Fatalf("to acknowledge %q, problems %q", asked, next.Outcomes[0].Problems)
+	}
+
+	source.Talos = append(source.Talos, "v1.15.0")
+
+	if got := step(t, run(t, opts(strings.Replace(tracking, "v1.14.2", "v1.15.0-rc.1", 1)))); got != "Talos v1.15.0-rc.1 to v1.15.0" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// machines are a pool and a machine of the cluster, without which no config is rendered.
+const machines = `apiVersion: talos.jarensaa.github.io/v1alpha1
+kind: TalosMachinePool
+metadata: {name: control-plane, namespace: talos-operator}
+spec: {clusterRef: {name: my-cluster}, role: ControlPlane}
+---
+apiVersion: talos.jarensaa.github.io/v1alpha1
+kind: TalosMachine
+metadata: {name: cp-1, namespace: talos-operator}
+spec:
+  poolRef: {name: control-plane}
+  address: 10.0.0.11
+  identity: {systemUUID: aaaaaaaa-bbbb-4ccc-8ddd-000000000001}
+`
+
+func contracted(contract string) string {
+	return strings.Replace(cluster("my-cluster", "v1.15.0", "1.37.0"), "versionContract: v1.14\n", "versionContract: "+contract+"\n", 1)
+}
+
+// After an upgrade the contract follows, with what a record says goes with it, and nothing else.
+func TestMigrate(t *testing.T) {
+	const profile = "  config:\n  - inline: |\n      apiVersion: v1alpha1\n      kind: SecurityProfileConfig\n      $patch: delete\n"
+
+	tests := []struct {
+		name, content string
+		// add is what is written behind the end of the file, besides the contract; none that the
+		// file stays as it is.
+		add     string
+		none    bool
+		problem string
+	}{
+		{"one minor", contracted("v1.14"), "", false, ""},
+		{"past a default that would take a reboot", contracted("v1.13"), profile, false, ""},
+		{"which somebody decided about", contracted("v1.13") + strings.Replace(profile, "$patch: delete",
+			"workloadIsolation: true", 1), "", false, ""},
+		{"nothing to do", contracted("v1.15"), "", true, ""},
+		{"a layer in the old form", contracted("v1.14") + "  config:\n  - inline: |\n      cluster:\n        etcd:\n" +
+			"          advertisedSubnets: [10.0.0.0/24]\n", "", true, "talos-1.15/version-contract was not written"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := repository(t, map[string]string{"cluster.yaml": tt.content, "machines.yaml": machines})
+
+			result, err := bump.Migrate(context.Background(), bump.Options{Paths: []string{dir}, Source: upstream()})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(result.Invalid) > 0 {
+				t.Fatalf("invalid %v", result.Invalid)
+			}
+
+			problems := strings.Join(result.Outcomes[0].Problems, "\n")
+			if tt.problem == "" && problems != "" || !strings.Contains(problems, tt.problem) {
+				t.Fatalf("problems %q", problems)
+			}
+
+			want := tt.content
+			if !tt.none {
+				want = regexp.MustCompile("versionContract: .*").ReplaceAllString(want, "versionContract: v1.15") + tt.add
+			}
+
+			if got := read(t, dir, "cluster.yaml"); got != want {
+				t.Fatalf("the file is now:\n%s", got)
+			}
+		})
+	}
+}
+
+// With the Flux Kustomization, the version that is in effect is the one that is bumped, and
+// without it two files that name one cluster's versions are left alone.
+func TestTheVersionInEffectIsBumped(t *testing.T) {
+	kustomization := "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n"
+	overlay := "apiVersion: talos.jarensaa.github.io/v1alpha1\nkind: TalosCluster\n" +
+		"metadata: {name: my-cluster, namespace: talos-operator}\nspec: {versions: {talos: v1.14.2}}\n"
+	base := cluster("my-cluster", "v1.13.5", "1.37.0")
+
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"base/cluster.yaml": base, "base/kustomization.yaml": kustomization + "resources: [cluster.yaml]\n",
+		"home/overlay.yaml":       overlay,
+		"home/kustomization.yaml": kustomization + "resources: [../base]\npatches: [{path: overlay.yaml}]\n",
+	} {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700),
+			os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	object, err := manifests.FluxKustomization([]byte("apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\n"+
+		"metadata: {name: talos, namespace: flux-system}\nspec: {path: ./home}\n"), "talos")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flux := &manifests.Flux{Kustomization: object}
+	t.Cleanup(func() { _ = flux.Close() })
+
+	result := run(t, bump.Options{Paths: []string{dir}, Flux: flux})
+	if got := step(t, result); got != "Talos v1.14.2 to v1.15.0" {
+		t.Fatalf("got %q, %+v", got, result.Outcomes)
+	}
+
+	if got := read(t, dir, "home/overlay.yaml"); got != strings.Replace(overlay, "v1.14.2", "v1.15.0", 1) || read(t, dir,
+		"base/cluster.yaml") != base {
+		t.Fatalf("the overlay is now:\n%s", got)
+	}
+
+	// A migration of what the overlay says is written in the base, where the contract is.
+	if _, err := bump.Migrate(context.Background(), bump.Options{Paths: []string{dir}, Flux: flux, Source: upstream()}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := read(t, dir, "base/cluster.yaml"); !strings.Contains(got, "versionContract: v1.15") {
+		t.Fatalf("the base is now:\n%s", got)
+	}
+
+	// Without the Kustomization nobody can tell which file counts.
+	whole := cluster("my-cluster", "v1.14.1", "1.37.0")
+	two := repository(t, map[string]string{"a.yaml": whole, "b.yaml": whole})
+
+	result = run(t, bump.Options{Paths: []string{two}})
+	for _, outcome := range result.Outcomes {
+		if outcome.Step != nil || !strings.Contains(strings.Join(outcome.Problems, ""), "--flux-kustomization") {
+			t.Fatalf("outcome %+v", outcome)
+		}
 	}
 }

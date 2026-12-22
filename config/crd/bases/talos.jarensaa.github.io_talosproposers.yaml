@@ -1,0 +1,361 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: talosproposers.talos.jarensaa.github.io
+spec:
+  group: talos.jarensaa.github.io
+  names:
+    kind: TalosProposer
+    listKind: TalosProposerList
+    plural: talosproposers
+    shortNames:
+    - tpr
+    singular: talosproposer
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clusterRef.name
+      name: Cluster
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    - jsonPath: .status.next.to
+      name: Next
+      type: string
+    - jsonPath: .status.open[0].url
+      name: Pull request
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          TalosProposer opens pull requests for the changes a cluster needs to its files in the repository
+          that Flux applies them from (docs/scope.md §16). It changes nothing in the cluster. The kind is
+          there only where the chart installs the proposer (flux.enabled).
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: TalosProposerSpec says how changes to a cluster's files reach
+              a human.
+            properties:
+              clusterRef:
+                description: ClusterRef is the TalosCluster.
+                properties:
+                  name:
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              flux:
+                description: ProposerFlux is how the cluster's resources get into
+                  it.
+                properties:
+                  kustomizationRef:
+                    description: |-
+                      KustomizationRef is the Flux Kustomization that applies the TalosCluster. The repository, its
+                      branch and the path come from it.
+                    properties:
+                      name:
+                        maxLength: 253
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace is that of the TalosProposer unless
+                          set.
+                        maxLength: 63
+                        type: string
+                    required:
+                    - name
+                    type: object
+                required:
+                - kustomizationRef
+                type: object
+              github:
+                description: ProposerGitHub is the GitHub that has the repository.
+                properties:
+                  apiURL:
+                    default: https://api.github.com
+                    description: |-
+                      APIURL is the base of its REST API: https://api.github.com, or https://<host>/api/v3 of a
+                      GitHub Enterprise Server. The credential is sent there and nowhere else.
+                    pattern: ^https://[^/@?#]+(/[^@?#]*)?$
+                    type: string
+                  app:
+                    description: App is who opens the pull requests.
+                    properties:
+                      appID:
+                        format: int64
+                        minimum: 1
+                        type: integer
+                      installationID:
+                        format: int64
+                        minimum: 1
+                        type: integer
+                    required:
+                    - appID
+                    - installationID
+                    type: object
+                required:
+                - app
+                type: object
+              propose:
+                default: {}
+                description: Propose says what pull requests are opened for.
+                properties:
+                  kubernetes:
+                    default: {}
+                    description: ProposeVersions says which versions of a product
+                      are proposed.
+                    properties:
+                      minimumAge:
+                        default: 72h
+                        description: |-
+                          MinimumAge is how long a release has to have been known before it is proposed. It counts from
+                          when the proposer first saw it.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not be negative
+                          rule: duration(self) >= duration('0s')
+                      upTo:
+                        default: Minor
+                        description: |-
+                          UpTo is how far: None, Patch for releases of the minor the cluster is on, or Minor for the
+                          next minor as well.
+                        enum:
+                        - None
+                        - Patch
+                        - Minor
+                        type: string
+                    type: object
+                  migrations:
+                    default: true
+                    description: Migrations has the changes proposed that a release
+                      asks for, before an upgrade and after it.
+                    type: boolean
+                  record:
+                    default: true
+                    description: |-
+                      Record has the versions, the contract and the installer that adoption filled in written into
+                      the repository. Nothing else is proposed before they are there.
+                    type: boolean
+                  talos:
+                    default: {}
+                    description: ProposeVersions says which versions of a product
+                      are proposed.
+                    properties:
+                      minimumAge:
+                        default: 72h
+                        description: |-
+                          MinimumAge is how long a release has to have been known before it is proposed. It counts from
+                          when the proposer first saw it.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: must not be negative
+                          rule: duration(self) >= duration('0s')
+                      upTo:
+                        default: Minor
+                        description: |-
+                          UpTo is how far: None, Patch for releases of the minor the cluster is on, or Minor for the
+                          next minor as well.
+                        enum:
+                        - None
+                        - Patch
+                        - Minor
+                        type: string
+                    type: object
+                type: object
+              suspend:
+                description: Suspend has nothing opened, changed or closed.
+                type: boolean
+            required:
+            - clusterRef
+            - flux
+            - github
+            type: object
+          status:
+            description: |-
+              TalosProposerStatus is where the proposer is. Nothing hangs on it: which pull requests there are
+              is asked of the Git host.
+            properties:
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              declined:
+                description: |-
+                  Declined lists what somebody closed without merging, and is not opened again: the versions
+                  and entries of the changes that would be next without that.
+                items:
+                  type: string
+                type: array
+              firstSeen:
+                description: |-
+                  FirstSeen says when the releases that may come next were first seen. Losing it costs
+                  another minimumAge.
+                items:
+                  description: SeenRelease is when a release was first seen.
+                  properties:
+                    at:
+                      format: date-time
+                      type: string
+                    kind:
+                      description: Kind is Talos or Kubernetes.
+                      enum:
+                      - Record
+                      - BeforeUpgrade
+                      - Talos
+                      - Kubernetes
+                      - AfterUpgrade
+                      type: string
+                    version:
+                      type: string
+                  required:
+                  - at
+                  - kind
+                  - version
+                  type: object
+                type: array
+              next:
+                description: Next is the change that comes next. Empty when there
+                  is none.
+                properties:
+                  kind:
+                    description: ProposalKind is what a pull request is about (docs/scope.md
+                      §16.1).
+                    enum:
+                    - Record
+                    - BeforeUpgrade
+                    - Talos
+                    - Kubernetes
+                    - AfterUpgrade
+                    type: string
+                  to:
+                    description: To is the version, or the entry of a release record,
+                      that it is about.
+                    type: string
+                  waitingFor:
+                    description: WaitingFor says why it is not proposed yet; empty
+                      once it is.
+                    type: string
+                required:
+                - kind
+                type: object
+              observedGeneration:
+                format: int64
+                type: integer
+              open:
+                description: Open lists the pull requests that are open.
+                items:
+                  description: PullRequest is one that is open.
+                  properties:
+                    kind:
+                      description: ProposalKind is what a pull request is about (docs/scope.md
+                        §16.1).
+                      enum:
+                      - Record
+                      - BeforeUpgrade
+                      - Talos
+                      - Kubernetes
+                      - AfterUpgrade
+                      type: string
+                    theirs:
+                      description: Theirs is set once somebody else pushed to its
+                        branch. It is not changed or closed any more.
+                      type: boolean
+                    to:
+                      type: string
+                    url:
+                      type: string
+                  required:
+                  - kind
+                  - url
+                  type: object
+                type: array
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

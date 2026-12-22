@@ -334,6 +334,38 @@ groups:
             end of its validity. Without its own certificate the operator reaches no node; without
             an authority nothing in the cluster trusts anything.
 
+      # The proposer's, where the chart installs it (flux.enabled).
+      - alert: TalosProposerActionRequired
+        expr: >-
+          max by (namespace, taloscluster, talosproposer) (
+            talos_operator_proposer_condition{condition="ActionRequired", status="True"}
+          )
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The next upgrade of {{ $labels.taloscluster }} needs a change by hand.
+          description: >-
+            Something has to be changed in the repository of {{ $labels.taloscluster }} before its
+            next upgrade, and the proposer cannot write it. The condition ActionRequired of the
+            TalosProposer {{ $labels.talosproposer }} says what. Nothing is broken, and the upgrade
+            is not proposed until it is done.
+
+      - alert: TalosProposerNotReady
+        expr: >-
+          max by (namespace, taloscluster, talosproposer, reason) (
+            talos_operator_proposer_condition{condition="Ready", status="False", reason!="Suspended"}
+          )
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: No pull requests are opened for {{ $labels.taloscluster }}.
+          description: >-
+            The TalosProposer {{ $labels.talosproposer }} has not been able to work for an hour
+            ({{ $labels.reason }}); its condition Ready says why. The cluster itself is not
+            affected.
+
   # Alerts that tell nobody anything and are there to be inhibited by: what an operation is
   # expected to raise elsewhere, a storage cluster that rebalances or a node that reboots, is
   # muted by an inhibit rule of Alertmanager while they fire (docs/guide.md, "Muting alerts while

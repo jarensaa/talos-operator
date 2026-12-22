@@ -12,10 +12,11 @@ REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 
 E2E_DIR=${E2E_DIR:-"$REPO_ROOT/.e2e"}
 CLUSTER_NAME=${CLUSTER_NAME:-talos-operator-e2e}
-# The cluster boots one patch release below UPGRADE_TO, the version the operator is built for, so
-# that the suite has a Talos upgrade to perform (test/e2e/adoption_test.go).
-TALOS_VERSION=${TALOS_VERSION:-v1.14.1}
-UPGRADE_TO=${UPGRADE_TO:-v1.14.2}
+# The cluster boots one minor below UPGRADE_TO, the version the operator is built for, so that the
+# suite has a Talos upgrade to perform (test/e2e/adoption_test.go). While that minor is not out,
+# it is its newest release candidate.
+TALOS_VERSION=${TALOS_VERSION:-v1.14.9}
+UPGRADE_TO=${UPGRADE_TO:-v1.15.0-rc.0}
 # Likewise for Kubernetes: one minor below KUBERNETES_UPGRADE_TO, for the suite to upgrade.
 KUBERNETES_VERSION=${KUBERNETES_VERSION:-1.36.0}
 KUBERNETES_UPGRADE_TO=${KUBERNETES_UPGRADE_TO:-1.37.0}

@@ -149,6 +149,41 @@ func TestBuildProposesSpecsThatReproduceTheCluster(t *testing.T) {
 	}
 }
 
+// Upgrading Talos leaves the config of a node in the form it was written in, so a cluster is
+// adopted at the contract its configs are written for, not at the one of the Talos it runs.
+func TestBuildTakesTheContractFromTheConfig(t *testing.T) {
+	b := talostest.Bundle(t)
+
+	for _, tt := range []struct {
+		written *config.VersionContract
+		runs    string
+	}{
+		{config.TalosVersion1_13, "v1.13.5"}, {config.TalosVersion1_13, "v1.14.2"}, {config.TalosVersion1_13, "v1.15.0"},
+		{config.TalosVersion1_14, "v1.14.2"}, {config.TalosVersion1_14, "v1.15.0"}, {config.TalosVersion1_15, "v1.15.0"},
+	} {
+		t.Run(tt.written.String()+" on "+tt.runs, func(t *testing.T) {
+			in := talostest.Input(t, talostest.NetworkPatch)
+			in.Bundle, in.Contract, in.InstallImage = b, tt.written, talostest.InstallerOf(tt.runs)
+
+			p, err := adopt.Build(adopt.Request{Cluster: observedCluster(), Nodes: []adopt.LiveNode{{
+				Hostname: "talos-cp-1", Address: "10.0.0.11", Role: machine.TypeControlPlane, TalosVersion: tt.runs,
+				SystemUUID: "aaaaaaaa-bbbb-4ccc-8ddd-000000000001", Config: talostest.Config(t, in),
+			}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := p.Cluster.Spec.ConfigGeneration.VersionContract; got != tt.written.String() {
+				t.Fatalf("adopted at %s", got)
+			}
+
+			if p.Cluster.Spec.Versions.Talos != tt.runs {
+				t.Fatalf("adopted at Talos %s", p.Cluster.Spec.Versions.Talos)
+			}
+		})
+	}
+}
+
 func TestBuildVerifiesASuppliedBundleInsteadOfTrustingIt(t *testing.T) {
 	b := talostest.Bundle(t)
 	nodes := liveCluster(t, b, installImage)

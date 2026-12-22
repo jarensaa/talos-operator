@@ -309,7 +309,7 @@ func (r *machineryReader) KubernetesUpgradeChecks(ctx context.Context, from, to 
 	defer cancel()
 
 	// Without a Kubernetes client, the checks ask the nodes only (client.WithNode for each).
-	checks, err := upgrade.NewChecks(path, r.client.COSI, nil, addrStrings(nodes.ControlPlanes), addrStrings(nodes.Workers),
+	checks, err := upgrade.NewChecks(path, r.client.State(), nil, addrStrings(nodes.ControlPlanes), addrStrings(nodes.Workers),
 		func(string, ...any) {})
 	if err != nil {
 		return nil, err
