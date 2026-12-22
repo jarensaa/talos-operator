@@ -1110,9 +1110,9 @@ Designed in §15 and §16 (§12.31, §12.32), and built. In this order, because 
 
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built, and shown on three control planes** at contract 1.14; the refusal is shown by tests of every protected value. `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
-- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
+- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`, and shown in the e2e on three control planes, from 1.14 to 1.15 and on to its contract. **Left to show:** an owner has done the same on a real cluster.
 - **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Built.** **Shown when:** every layout of §15.5 is edited in the right place or refused.
-- **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. **Shown when:** on QEMU with Flux, the record and the contract are proposed, merged and rolled out (§16.6), and an owner has done a release with it on GitHub.
+- **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. On QEMU with Flux and three control planes, the record and the contract were proposed, merged and rolled out (§16.6). **Left to show:** an owner has done a release with it on GitHub.
 
 ### Later, unscheduled
 
@@ -1452,7 +1452,7 @@ Decided 2026-10-09:
 
 ## 15. Following Talos and Kubernetes releases
 
-Status: **being built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: all of it, in M12 to M16 (§10).
+Status: **built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: all of it, in M12 to M16 (§10).
 
 Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
 
