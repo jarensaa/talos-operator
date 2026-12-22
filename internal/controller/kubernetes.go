@@ -643,7 +643,7 @@ func (r *TalosClusterReconciler) pullComponent(ctx context.Context, tc *talosv1a
 				return retried(ctx, op, "reach the node", err), nil
 			}
 
-			failOperation(op, plan.FailImagePull, fmt.Sprintf("could not pull %s; nothing on the node changed: %v", cur.Image, err), now)
+			notDone(op, plan.FailImagePull, fmt.Sprintf("could not pull %s; nothing on the node changed: %v", cur.Image, err), err, now)
 
 			return "", nil
 		}

@@ -91,6 +91,8 @@ var _ = Describe("Talos upgrade", func() {
 				Containers:                    []corev1.Container{{Name: "main", Image: "registry.example.com/app:1"}},
 			},
 		}
+		pod.OwnerReferences = ownedBy(name)
+
 		if mutate != nil {
 			mutate(pod)
 		}

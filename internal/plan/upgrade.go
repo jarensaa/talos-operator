@@ -110,6 +110,27 @@ func NextUpgradeStep(step Step, node UpgradeNode, pre, checks Gate, t Timing, no
 	}
 }
 
+// CameThrough reports whether the node of an upgrade that timed out from its reboot on has done
+// since what the step waited for: it came back late, on the system that was installed, or got
+// healthy late. It is asked of the step as if it began now, with a closed gate, so it never stands
+// for anything that would still take the node down.
+func CameThrough(step Step, node UpgradeNode, checks Gate, t Timing, now time.Time) bool {
+	switch step.Name {
+	case StepRebooting, StepBooting, StepUncordoning, StepVerifying:
+	default:
+		return false
+	}
+
+	step.Since, step.HealthySince = now, time.Time{}
+
+	switch NextUpgradeStep(step, node, Gate{}, checks, t, now).Kind { //nolint:exhaustive // the rest is no progress
+	case Advance, Uncordon, MarkHealthy:
+		return true
+	default:
+		return false
+	}
+}
+
 // installed reports whether the node is known to run the target already: an upgrade that needs
 // no installing, as after a retry of one that got that far.
 func (n UpgradeNode) installed() bool {

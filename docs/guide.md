@@ -225,13 +225,22 @@ The upgrade halts, no other node is touched, and `status.operation.failure` says
 
 | Reason | What it means | State of the node |
 |---|---|---|
-| `ImagePullFailed` | The installer image couldn't be pulled. Check that it exists: the schematic, and the version. | Unchanged. |
-| `InstallFailed` | The installer ran and failed. | Unchanged; it runs what it ran. |
-| `DrainTimeout` | Pods were still on the node after `drainTimeout` (10m). A disruption budget that never lets a pod go ends here. | Cordoned, not rebooted. |
+| `ImagePullFailed` | The installer image couldn't be pulled. Check that it exists: the schematic, and the version. | Unchanged. Tried again by itself. |
+| `InstallFailed` | The installer ran and failed, or another install was still running. | Unchanged; it runs what it ran. Tried again by itself. |
+| `DrainTimeout` | Pods were still on the node after `drainTimeout` (10m); the message names them. A disruption budget that never lets a pod go ends here. | Cordoned, not rebooted. |
 | `FellBack` | The node rebooted and is running, but on the system it had before. Talos does that by itself when the new one doesn't boot. Its console says why. | Cordoned, on the old system. |
 | `Timeout` | A wait ran out: the cluster didn't get healthy, the node didn't come back, or Kubernetes never called it Ready. | Depends on the step; the message says. |
 
-A node the operator cordoned stays cordoned through a failure, and through a skip or an abort: it didn't come back as expected, so it isn't handed back to the scheduler without someone looking. A retry picks it up where the node is now and uncordons it at the end.
+**Some halts end by themselves.** The operation shows as halted all the same, and the annotations work as always.
+
+- *Nothing on the node was changed*: an image that wasn't pulled, an install that failed, or a cluster that was unhealthy for ten minutes before the node's turn really began. The operator runs the turn again at `status.operation.failure.retryAt`. The wait starts at 30 seconds (2 minutes after a `Timeout`) and doubles up to an hour. If Talos refuses the request itself, such as an image reference that isn't one, there is no `retryAt`.
+- *The node came back late*: it was rebooted, the step timed out, and now it runs the new system. Once it has been healthy for the soak without interruption, the upgrade carries on.
+
+Everything else waits for you: a node that fell back, one that never gets healthy on the new system, and a node that couldn't be drained.
+
+A node the operator cordoned stays cordoned through a failure and through an abort: it didn't come back as expected, so it isn't handed back to the scheduler without someone looking. A retry picks it up where the node is now and uncordons it at the end. `skip-machine` uncordons it right away, because no other node is touched while one is cordoned.
+
+**What a drain needs.** A pod without a controller would be gone for good once it is evicted, so the operator doesn't begin on a node that runs one, as `kubectl drain` wouldn't. The step says which pod it is; delete it or give it a controller, and the upgrade goes on. If a disruption budget allows no eviction even with all its pods healthy, a `DrainMayStall` Event names it before the node is cordoned. It doesn't stop the upgrade, because some storage and database operators keep such budgets and move their pods once the node is cordoned.
 
 After a skip or an abort the operator doesn't come back with the same installer for those machines. Ask for another version, or the one the nodes run, and it starts afresh.
 
@@ -581,7 +590,7 @@ The token is in `status.operation.failure`. The operator then takes the machine'
 
 ## Monitoring
 
-The operator exports what it knows as metrics, and the chart brings alerts on them and two Grafana dashboards. An operation that has failed and waits for you is the reason to set this up: without it, a halted rollout is only visible to someone who looks at the TalosCluster.
+The operator exports what it knows as metrics, and the chart brings alerts on them and two Grafana dashboards. An operation that has halted is the reason to set this up: without it, a halted rollout is only visible to someone who looks at the TalosCluster.
 
 It also exports what Talos says about each node: its services, the warnings Talos raises about its configuration, whether its clock is synchronised, its links and bonds, its volumes, and the size of each etcd database. Talos has no metrics endpoint for any of that, so without the operator it is only there for someone who asks with `talosctl`.
 

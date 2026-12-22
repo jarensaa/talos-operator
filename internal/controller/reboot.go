@@ -100,6 +100,10 @@ func (r *TalosClusterReconciler) rebootStep(ctx context.Context, tc *talosv1alph
 	pre := plan.RebootGate(passOf(obs), m.hostname()).And(obs.policy.Gates())
 	if !cur.Cordoned {
 		pre = obs.policy.Hold().And(pre)
+
+		if cur.Step == plan.StepDraining {
+			pre = pre.And(r.drainable(ctx, m.kubernetesNode()))
+		}
 	}
 
 	checks, err := r.verified(ctx, obs, m, cur, node.Reachable, now)
@@ -120,6 +124,8 @@ func (r *TalosClusterReconciler) rebootStep(ctx context.Context, tc *talosv1alph
 		// The facts that will say whether the reboot happened, and onto what.
 		cur.PreRebootBootID, cur.System = node.BootID, system
 	}
+
+	action = namePods(action, pods)
 
 	if note, done := answered(op, action, now); done {
 		return note, nil

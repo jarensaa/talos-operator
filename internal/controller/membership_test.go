@@ -370,7 +370,7 @@ var _ = Describe("Adding and removing machines", func() {
 		start(cpA, wOne, wTwo)
 
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: h.ns},
+			ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: h.ns, OwnerReferences: ownedBy("app")},
 			Spec: corev1.PodSpec{
 				NodeName: wTwo.name, TerminationGracePeriodSeconds: new(int64),
 				Containers: []corev1.Container{{Name: "main", Image: "registry.example.com/app:1"}},

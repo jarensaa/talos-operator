@@ -50,6 +50,10 @@ const (
 
 var update = flag.Bool("update", false, "write hack/chart/alerts_test.yaml instead of comparing with it")
 
+// haltedNext is how the alert on a halt ends.
+const haltedNext = "The operator tries again by itself after a failure that changed nothing on the machine: " +
+	"status.operation.failure of the TalosCluster says what happened, what to do, and in retryAt when that is."
+
 // fired is an alert a scenario has to raise.
 type fired struct {
 	alert, severity      string
@@ -90,10 +94,10 @@ func scenarios() []scenario {
 	haltedAlert := fired{
 		alert: "TalosOperationHalted", severity: "critical",
 		labels:  []string{"type", "ConfigRollout", "machine", "node-a", "step", "Verifying", "reason", "RolledBack"},
-		summary: "A ConfigRollout of my-cluster has failed and waits for a person.",
+		summary: "A ConfigRollout of my-cluster has failed and is halted.",
 		description: "The ConfigRollout of my-cluster is halted at Verifying on node-a (RolledBack). It holds the cluster until " +
-			"someone retries it, skips the machine or aborts it: status.operation.failure of the TalosCluster says what " +
-			"happened and what to do.",
+			"someone retries it, skips the machine or aborts it. " +
+			haltedNext,
 	}
 
 	blocked := func(reason string) func(f *fixture) {
@@ -223,10 +227,10 @@ func scenarios() []scenario {
 			fires: []fired{{
 				alert: "TalosOperationHalted", severity: "critical",
 				labels:  []string{"type", "TalosUpgrade", "step", "preRollout/announce", "reason", "HookFailed", "hook", "preRollout"},
-				summary: "A TalosUpgrade of my-cluster has failed and waits for a person.",
+				summary: "A TalosUpgrade of my-cluster has failed and is halted.",
 				description: "The TalosUpgrade of my-cluster is halted at preRollout/announce in a preRollout hook (HookFailed). " +
-					"It holds the cluster until someone retries it, skips the machine or aborts it: status.operation.failure of " +
-					"the TalosCluster says what happened and what to do.",
+					"It holds the cluster until someone retries it, skips the machine or aborts it. " +
+					haltedNext,
 			}},
 		},
 		{
@@ -279,10 +283,10 @@ func scenarios() []scenario {
 			fires: []fired{{
 				alert: "TalosOperationHalted", severity: "critical",
 				labels:  []string{"type", "TalosUpgrade", "machine", "node-b", "step", "Booting", "reason", "NodeUnreachable"},
-				summary: "A TalosUpgrade of my-cluster has failed and waits for a person.",
+				summary: "A TalosUpgrade of my-cluster has failed and is halted.",
 				description: "The TalosUpgrade of my-cluster is halted at Booting on node-b (NodeUnreachable). It holds the cluster " +
-					"until someone retries it, skips the machine or aborts it: status.operation.failure of the TalosCluster says " +
-					"what happened and what to do.",
+					"until someone retries it, skips the machine or aborts it. " +
+					haltedNext,
 			}},
 		},
 		// Waiting as it was told to is not a reason either.

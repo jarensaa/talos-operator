@@ -25,8 +25,11 @@ import (
 	"slices"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
@@ -187,6 +190,9 @@ type turns struct {
 	// is handed how to tell whether an annotation carries the failure's token, and reports
 	// whether something was asked. Nil for a kind that has nothing of its own.
 	also func(asked func(annotation string) bool) bool
+	// recovered reports whether the node of a step that timed out has since done what the step
+	// waited for. Nil for a kind whose steps do not outlast their failure.
+	recovered func() (bool, error)
 }
 
 // carryOn carries the operation in flight a step further, whatever its kind, and reports on it.
@@ -215,7 +221,7 @@ func (r *TalosClusterReconciler) carryOn(ctx context.Context, tc *talosv1alpha1.
 
 		return err
 	}
-	note, err := r.drive(ctx, tc, obs, timing, k, k.turns(r, ctx, tc, obs, f, timing))
+	note, err := r.drive(ctx, tc, obs, f, timing, k, k.turns(r, ctx, tc, obs, f, timing))
 
 	reportInFlight(tc, obs, k, note)
 
@@ -334,8 +340,8 @@ func turnOf(step *talosv1alpha1.OperationStep) string {
 
 // drive carries the operation in flight one step further: a hook, a node's step, the next node,
 // or its end. It returns what the operation waits for.
-func (r *TalosClusterReconciler) drive(ctx context.Context, tc *talosv1alpha1.TalosCluster, obs observation, timing plan.Timing,
-	k kind, t turns,
+func (r *TalosClusterReconciler) drive(ctx context.Context, tc *talosv1alpha1.TalosCluster, obs observation, fl *fleet,
+	timing plan.Timing, k kind, t turns,
 ) (string, error) {
 	op := tc.Status.Operation
 
@@ -346,7 +352,7 @@ func (r *TalosClusterReconciler) drive(ctx context.Context, tc *talosv1alpha1.Ta
 			return "", nil
 		}
 
-		return "", r.actOnFailure(tc, k, t)
+		return "", r.actOnFailure(ctx, tc, obs, fl, timing, k, t)
 	}
 
 	hooks := hookCounts(tc, k.nodeHooks)
@@ -672,8 +678,28 @@ func leftCordoned(op *talosv1alpha1.Operation) string {
 	return ""
 }
 
-// failOperation halts the operation at its step in flight until a human acts (docs/scope.md §8.3).
+// failOperation halts the operation at its step in flight (docs/scope.md §8.3). It stays halted
+// until a human acts, or, after a failure that left the node as it was, until the turn is run
+// again by itself.
 func failOperation(op *talosv1alpha1.Operation, reason, message string, now time.Time) {
+	haltOperation(op, reason, message, now)
+
+	cur, f := op.Current, op.Failure
+
+	// A reboot a human asked for is answered to that human.
+	after, retries := stepOf(cur).RetryAfter(reason, int(cur.Attempt))
+	if !retries || cur.RebootAfter != nil {
+		return
+	}
+
+	at := metav1.NewTime(now.Add(after))
+	f.RetryAt = &at
+	f.Remediation = fmt.Sprintf("The operator runs the step again by itself at %s. To act before that: %s",
+		at.UTC().Format(time.RFC3339), f.Remediation)
+}
+
+// haltOperation halts the operation at its step in flight until a human acts.
+func haltOperation(op *talosv1alpha1.Operation, reason, message string, now time.Time) {
 	cur := op.Current
 	at := metav1.NewTime(now)
 
@@ -720,7 +746,8 @@ func remediation(reason, token string, skippable, rebootable bool) string {
 	case plan.FailInstall:
 		first = "The node still runs what it ran. Find out why the installer failed."
 	case plan.FailDrainTimeout:
-		first = "The node stays cordoned. Find out which pods could not be evicted; a PodDisruptionBudget may never allow it."
+		first = "A node the operator cordoned stays cordoned. Find out why the pods could not be evicted; " +
+			"a PodDisruptionBudget may never allow it."
 	case plan.FailFellBack:
 		first = "The node runs its previous system again, and may still be cordoned. " +
 			"Find out why the new one did not boot: its console has the answer."
@@ -767,8 +794,11 @@ func tokened(tc *talosv1alpha1.TalosCluster) func(annotation string) bool {
 }
 
 // actOnFailure carries out what a human asked for after a step failed: end the operation, leave
-// the machine out, something only the kind offers, or run the turn again.
-func (r *TalosClusterReconciler) actOnFailure(tc *talosv1alpha1.TalosCluster, k kind, t turns) error {
+// the machine out, something only the kind offers, or run the turn again. When nobody asked for
+// anything, it goes on by itself where that is safe.
+func (r *TalosClusterReconciler) actOnFailure(ctx context.Context, tc *talosv1alpha1.TalosCluster, obs observation, fl *fleet,
+	timing plan.Timing, k kind, t turns,
+) error {
 	op := tc.Status.Operation
 	f := op.Failure
 	asked := tokened(tc)
@@ -778,34 +808,118 @@ func (r *TalosClusterReconciler) actOnFailure(tc *talosv1alpha1.TalosCluster, k 
 		abort(tc, k, t)
 		r.end(tc, talosv1alpha1.OperationAborted, fmt.Sprintf("aborted after failing %s: %s%s", haltedAt(f), f.Message, leftCordoned(op)))
 	case k.skippable && asked(talosv1alpha1.AnnotationSkipMachine):
+		if handedBack, err := r.handBack(ctx, tc, fl, k); err != nil || !handedBack {
+			return err
+		}
+
 		leaveOut(tc, k, f.Machine)
 	case t.also != nil && t.also(asked):
 	case k.rebootable && f.Machine != "" && tc.Spec.Management.MayUpgrade() && asked(talosv1alpha1.AnnotationReboot):
 		rebootAfter(op, r.stamp())
 	case asked(talosv1alpha1.AnnotationRetry):
-		key, attempt, cordoned := f.Machine, int32(1), false
-		if cur := op.Current; cur != nil {
-			key, attempt, cordoned = turnOf(cur), cur.Attempt+1, cur.Cordoned
+		return again(op, t)
+	case f.RetryAt != nil:
+		// No node begins while the operation is held back.
+		if !r.now().Before(f.RetryAt.Time) && obs.policy.Hold().Open {
+			return again(op, t)
 		}
-
-		// The turn starts over from what its node says now. If that cannot be told in this pass,
-		// the failure stands as it was.
-		failed, current := op.Failure, op.Current
-		op.Failure, op.Current = nil, nil
-
-		if err := t.begin(key, attempt); err != nil {
-			op.Failure, op.Current = failed, current
-
-			return err
-		}
-
-		// A cordon the operator set stays its own to undo.
-		if op.Current != nil {
-			op.Current.Cordoned = cordoned
-		}
+	default:
+		return r.resumeRecovered(op, timing, t)
 	}
 
 	return nil
+}
+
+// again runs the turn an operation halted at from its start.
+func again(op *talosv1alpha1.Operation, t turns) error {
+	key, attempt, cordoned := op.Failure.Machine, int32(1), false
+	if cur := op.Current; cur != nil {
+		key, attempt, cordoned = turnOf(cur), cur.Attempt+1, cur.Cordoned
+	}
+
+	// The turn starts over from what its node says now. If that cannot be told in this pass,
+	// the failure stands as it was.
+	failed, current := op.Failure, op.Current
+	op.Failure, op.Current = nil, nil
+
+	if err := t.begin(key, attempt); err != nil {
+		op.Failure, op.Current = failed, current
+
+		return err
+	}
+
+	// A cordon the operator set stays its own to undo.
+	if op.Current != nil {
+		op.Current.Cordoned = cordoned
+	}
+
+	return nil
+}
+
+// resumeRecovered carries on with a step that timed out once its node has done what the step
+// waited for, and stayed that way for the soak: a node that came back late is a node that came
+// back. The operation stays halted, and says so, for all of that soak, so that a node that is only
+// healthy now and then does not hide that it needs somebody. The step then starts over, and
+// everything after it is asked as ever.
+func (r *TalosClusterReconciler) resumeRecovered(op *talosv1alpha1.Operation, timing plan.Timing, t turns) error {
+	cur := op.Current
+	if t.recovered == nil || cur == nil || cur.RebootAfter != nil || op.Failure.Reason != plan.FailTimeout {
+		return nil
+	}
+
+	recovered, err := t.recovered()
+	if err != nil {
+		return err
+	}
+
+	now := r.stamp()
+
+	switch {
+	case !recovered:
+		cur.HealthySince = nil
+	case cur.HealthySince == nil || cur.HealthySince.Before(op.Failure.At):
+		// What a soak that was cut short by the timeout had seen does not count.
+		cur.HealthySince = &now
+	case now.Sub(cur.HealthySince.Time) >= timing.Soak:
+		op.Failure, cur.Since, cur.HealthySince = nil, now, nil
+	}
+
+	return nil
+}
+
+// handBack uncordons the node of a machine that is left out, if the operator cordoned it. While it
+// is cordoned the cluster is not healthy, and the operation that is to go on without the machine
+// could touch no other. A machine that is on its way out keeps its cordon. It reports false when
+// this replica has yet to catch up; doing it twice does no harm.
+func (r *TalosClusterReconciler) handBack(ctx context.Context, tc *talosv1alpha1.TalosCluster, fl *fleet, k kind) (bool, error) {
+	cur := tc.Status.Operation.Current
+	if !k.rebootable || cur == nil || !cur.Cordoned {
+		return true, nil
+	}
+
+	if !r.latest(ctx, tc) {
+		return false, nil
+	}
+
+	name := fl.of(fl.declared(cur.Machine)).kubernetesNode()
+	if name == "" {
+		return true, nil
+	}
+
+	kube := &corev1.Node{}
+	if err := r.Get(ctx, client.ObjectKey{Name: name}, kube); err != nil {
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+
+		return false, fmt.Errorf("%w: %w", errKubernetes, err)
+	}
+
+	if err := r.setUnschedulable(ctx, kube, false); err != nil {
+		return false, fmt.Errorf("%w: %w", errKubernetes, err)
+	}
+
+	return true, nil
 }
 
 // actOnHookFailure carries out what a human asked for after a hook failed.

@@ -105,7 +105,8 @@ They live in `docs/scope.md` §8 and are enforced in pure planners (`internal/pl
 - etcd is defragmented through the driver like every operation: every member when one is over the threshold, the leader last, a member only while every node is healthy (`plan.TouchGate` with nobody left out) and the next only after the cluster was verified, and not again within the interval (`plan.PlanDefragment`, docs/scope.md §14.6).
 - A cluster at rest is not written to. What status holds of a node's health describes a moment and is gone when it was not read; a number that always changes, such as the size of an etcd database, is followed at a distance (`followedSize`).
 - What a failed operation's machine said goes into one Secret, never a log, and never over a Secret that is not the operator's (`internal/controller/bundle.go`).
-- Fail closed: on failure, halt and surface the problem. Never move on to the next node.
+- Fail closed: on failure, halt and surface the problem. Never move on to the next node. A halt ends by itself in two cases only, and always at the same node: the turn is run again when it left the node as it was (`Step.RetryAfter`; never a cordoned node), and an upgrade carries on when its node came through late and stayed healthy for the soak (`plan.CameThrough`) (docs/scope.md §8.3).
+- A pod without a controller is never evicted, and a node that runs one is not cordoned (`drainable`).
 - Losing contact with a node must result in rollback (TRY-then-confirm, §8.5).
 - Persist every step before its side effect; resume by observing facts (boot ID, config hashes), never from memory.
 
