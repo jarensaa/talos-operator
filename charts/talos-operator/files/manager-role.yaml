@@ -45,6 +45,12 @@ rules:
 - apiGroups:
   - batch
   resources:
+  - cronjobs
+  verbs:
+  - list
+- apiGroups:
+  - batch
+  resources:
   - jobs
   verbs:
   - create

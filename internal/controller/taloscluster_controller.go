@@ -97,6 +97,8 @@ type TalosClusterReconciler struct {
 
 	// ahead remembers what a Kubernetes upgrade nobody asked for yet would find (readiness.go).
 	ahead aheadCache
+	// mounts remembers what the workloads mount of a node (workloads.go).
+	mounts mountCache
 }
 
 // +kubebuilder:rbac:groups=talos.jarensaa.github.io,resources=talosclusters,verbs=get;list;watch;update;patch

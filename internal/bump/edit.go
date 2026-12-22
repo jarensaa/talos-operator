@@ -60,6 +60,8 @@ type Written struct {
 	Problems []string
 	// Acknowledge is what the change waits for: nothing is wrong with it.
 	Acknowledge []validate.Finding
+	// Notes is what the change makes different, and waits for nothing.
+	Notes []validate.Finding
 }
 
 // Version writes the next Talos or Kubernetes version of a cluster.
@@ -206,6 +208,8 @@ func (w *Writer) write(ctx context.Context, repo *manifests.Repository,
 	for _, f := range found {
 		switch {
 		case f.Skipped:
+		case f.Note:
+			out.Notes = append(out.Notes, f)
 		case f.Acknowledge != "":
 			out.Acknowledge = append(out.Acknowledge, f)
 		default:

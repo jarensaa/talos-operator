@@ -184,6 +184,10 @@ func bumpRun(ctx context.Context, name string, run func(context.Context, bump.Op
 				fmt.Fprintf(stderr, "to acknowledge: %s\n", f) //nolint:errcheck // to a terminal
 			}
 
+			for _, f := range outcome.Notes {
+				fmt.Fprintf(stderr, "note: %s\n", f) //nolint:errcheck // to a terminal
+			}
+
 			if opts.DryRun {
 				fmt.Fprintf(stderr, "%s: a dry run, so it was not written\n", outcome.Object) //nolint:errcheck // to a terminal
 			}

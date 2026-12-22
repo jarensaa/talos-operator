@@ -347,8 +347,11 @@ status:
           message: …what is wrong and what to do…
           machines: [cp-1]
       acknowledge:
-        - id: talos-1.15/image-gc
+        - id: talos-1.15/ipvs
           message: …what to make sure of…
+      notes:
+        - id: talos-1.15/image-gc
+          message: …what will be different…
     migrations: []
 ```
 
@@ -359,13 +362,15 @@ status:
 | `AcknowledgementRequired` | Nothing is wrong. `acknowledge` lists what the operator cannot tell and you have to look at. |
 | `Ready` | Nothing stands in the way. |
 
+`notes` lists what will be different and needs nothing from you. No upgrade waits for it.
+
 When you have looked at an entry of `acknowledge`, add its name to the spec, with the version or before it:
 
 ```yaml
 spec:
   versions:
     talos: v1.15.0
-    acknowledged: [talos-1.15/image-gc, talos-1.15/ipvs]
+    acknowledged: [talos-1.15/ipvs]
 ```
 
 The names may stay there after the upgrade. `migrations` lists what to change after an upgrade, and the `MigrationsPending` condition says the same; the version contract is usually all there is ([Raising the version contract](#raising-the-version-contract)).

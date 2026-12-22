@@ -50,6 +50,10 @@ const (
 	// Acknowledge: a cluster may have to change something first, and the operator cannot tell. An
 	// upgrade waits until spec.versions.acknowledged lists the entry.
 	Acknowledge Verdict = "Acknowledge"
+	// Note: something is different after the upgrade that an owner may want to know of, and that
+	// breaks nothing which does not mend itself or can be changed then. It is said, and holds
+	// nothing up.
+	Note Verdict = "Note"
 	// Migrate: something is to change after the upgrade.
 	Migrate Verdict = "Migrate"
 )
@@ -113,6 +117,15 @@ type Machine struct {
 	Refused string
 	// SecureBoot and SELinuxEnforcing are nil when they were not read.
 	SecureBoot, SELinuxEnforcing *bool
+	// HostPaths is what the workloads of the cluster mount of a node's file system; nil when it was
+	// not read. A workload may come to any node, so it is the same for every machine.
+	HostPaths []HostPath
+}
+
+// HostPath is a directory or file of a node that a workload mounts.
+type HostPath struct {
+	// Workload is its namespace and name.
+	Workload, Path string
 }
 
 // Answer is whether an entry applies to a machine. The zero value is no.
@@ -152,6 +165,8 @@ type Preflight struct {
 	Unknown []Item
 	// Acknowledge is what a human has to say they looked at, and has not.
 	Acknowledge []Item
+	// Notes is what is only said. It stands in the way of nothing.
+	Notes []Item
 	// Problem says that the way there has no record. Nothing was reviewed then.
 	Problem string
 }
@@ -208,7 +223,7 @@ func before(records []Record, acknowledged []string, machines []Machine) Preflig
 
 	for _, r := range records {
 		for _, e := range r.Entries {
-			if e.Verdict != Check && e.Verdict != Acknowledge {
+			if e.ID == "" {
 				continue
 			}
 
@@ -225,6 +240,10 @@ func before(records []Record, acknowledged []string, machines []Machine) Preflig
 				out.Findings = append(out.Findings, applies...)
 				out.Unknown = append(out.Unknown, unknown...)
 			case slices.Contains(acknowledged, e.ID):
+			case e.Verdict == Note:
+				if len(applies)+len(unknown) > 0 {
+					out.Notes = append(out.Notes, merge(e, applies, unknown))
+				}
 			case len(applies) > 0 || len(unknown) > 0:
 				// Whether it applies is not known: then a human says so, as if it did.
 				out.Acknowledge = append(out.Acknowledge, merge(e, applies, unknown))
@@ -235,9 +254,13 @@ func before(records []Record, acknowledged []string, machines []Machine) Preflig
 	return out
 }
 
-// merge is the one item an entry is acknowledged by, whatever its machines have of it.
+// merge is the one item an entry is acknowledged by, whatever its machines have of it. It says what
+// was found where that is the same of all of them.
 func merge(e Entry, applies, unknown []Item) Item {
 	out := Item{ID: e.ID, Message: e.Do}
+	if len(applies) == 1 && len(unknown) == 0 {
+		out.Message = applies[0].Message
+	}
 
 	for _, item := range slices.Concat(applies, unknown) {
 		out.Machines = append(out.Machines, item.Machines...)

@@ -149,7 +149,7 @@ func TestEntriesAreComplete(t *testing.T) {
 	for _, r := range Records() {
 		for _, e := range r.Entries {
 			at := r.Name() + " " + e.Section
-			asked := e.Verdict == Check || e.Verdict == Acknowledge
+			asked := e.Verdict == Check || e.Verdict == Acknowledge || e.Verdict == Note
 
 			if e.Why == "" {
 				t.Errorf("%s: no reason", at)
@@ -158,8 +158,8 @@ func TestEntriesAreComplete(t *testing.T) {
 			switch {
 			case asked != (e.ID != "") || asked != (e.Do != ""):
 				t.Errorf("%s: a cluster is asked about exactly the entries that have an ID and say what to do", at)
-			case e.Verdict == Check && e.Applies == nil:
-				t.Errorf("%s: a check that looks at nothing", at)
+			case (e.Verdict == Check || e.Verdict == Note) && e.Applies == nil:
+				t.Errorf("%s: a check or a note that looks at nothing", at)
 			case asked && (!id.MatchString(e.ID) || !strings.HasPrefix(e.ID, fmt.Sprintf("%s-1.%d/", r.Product, r.Minor))):
 				t.Errorf("%s: the ID %q is not one of this record", at, e.ID)
 			case asked && seen[e.ID]:

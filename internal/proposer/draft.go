@@ -217,6 +217,16 @@ func (p *pass) word(c change, files map[string][]byte, inFile bool) githost.Draf
 			}
 		}
 
+		if len(c.said) > 0 {
+			b.WriteString("**Good to know.** Nothing waits for these:\n\n")
+
+			for _, n := range c.said {
+				fmt.Fprintf(&b, "- `%s`: %s\n", n.Item, n.Why)
+			}
+
+			b.WriteString("\n")
+		}
+
 		say("The operator starts the upgrade when this arrives in the cluster, within its maintenance windows and behind its gates.")
 	}
 
