@@ -731,8 +731,9 @@ type OperationStep struct {
 	// back (docs/scope.md §8.3).
 	// +optional
 	RebootAfter *OperationFailure `json:"rebootAfter,omitempty"`
-	// System is what the node of a reboot ran when the reboot was asked of it, as
-	// "<version> <schematic>": it is to come back on the same.
+	// System is what the node is to come back on after its reboot, as "<version> <schematic>":
+	// what an upgrade installs, recorded when the machine's turn began, or what the node ran when
+	// a human asked for a reboot of it.
 	// +optional
 	System string `json:"system,omitempty"`
 	// Since is when the step started.
@@ -769,6 +770,10 @@ type OperationFailure struct {
 	// At is when the failure was recorded.
 	// +optional
 	At *metav1.Time `json:"at,omitempty"`
+	// RetryAt is when the operator runs the turn again by itself. It is only set after a failure
+	// that left the node as it was (docs/scope.md §8.3); every other failure waits for a human.
+	// +optional
+	RetryAt *metav1.Time `json:"retryAt,omitempty"`
 }
 
 // Operation is the cluster-wide disruption lock: at most one exists at a time.

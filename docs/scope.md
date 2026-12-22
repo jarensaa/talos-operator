@@ -686,7 +686,7 @@ What this does not cover: a `dbx` that revokes the signer, firmware that is in `
 |---|---|---|
 | `Pulling` | Wait for the gate, then `ImageService.Pull` of the installer to the node's system image store. | `ImagePullFailed`. Nothing changed. |
 | `Installing` | `LifecycleService.Upgrade` writes the new system to the inactive boot slot. The installer's exit code arrives as a message on the stream, not as an error of the call. | `InstallFailed`. The node runs what it ran. |
-| `Draining` | Ask the gate again. Record that the node is about to be cordoned, cordon it, then evict its pods through the eviction API, so PodDisruptionBudgets count. Static pods, DaemonSet pods and finished pods stay. | `DrainTimeout` after `drainTimeout` (10m). The node stays cordoned and is not rebooted. |
+| `Draining` | Ask the gate again. Record that the node is about to be cordoned, cordon it, then evict its pods through the eviction API, so PodDisruptionBudgets count. Static pods, DaemonSet pods and finished pods stay. A node with a pod that has no controller is not cordoned, nor pulled to: evicting that pod would lose it. | `DrainTimeout` after `drainTimeout` (10m), naming the pods left. The node stays cordoned and is not rebooted. |
 | `Rebooting` | Record the boot ID, ask the gate once more, hand off etcd leadership if the node is a control plane, `MachineService.Reboot` in the default, graceful mode. | `Timeout`. |
 | `Booting` | Wait for another boot ID, for the node to be running and ready, and for its version and schematic to be the ones installed. | A node that is back and ready on anything else is `FellBack`: Talos reverts to the previous boot slot by itself when the new one does not come up (§8.5.2). A node that does not come back is `Timeout`. |
 | `Uncordoning` | Once Kubernetes reports the node Ready, uncordon it, if the operator cordoned it. | `Timeout`. The node stays cordoned. |
@@ -699,6 +699,10 @@ Rules the planner never breaks, checked over every combination of step, observat
 - only a cordon the operator set is undone by the operator. A node someone else cordoned is drained as it is and left cordoned.
 
 **Draining is done once, by the operator.** Talos leaves it to the client since 1.13, so nothing drains a second time (tuppr #575 was a double drain). Evictions go out without the Kubernetes client's own retries: a budget that has nothing to give answers 429 with `Retry-After`, and the client would sleep through ten of those, well over a minute per pod, inside a reconcile. The operator's own loop is what asks again.
+
+**What a drain may not get past is said before the cordon.** One pod whose eviction fails never keeps the others from being asked. After the pull, the PodDisruptionBudgets that allow no eviction of a pod on the node even with all their pods healthy are named in an Event (`DrainMayStall`). They do not close the gate: some storage and database operators keep such a budget and lift it, or move the pod, once the node is cordoned, and nothing in the budget tells those from one that never gives.
+
+**A node is judged by what was installed on it**, recorded as `system` when its turn began, and not by what the spec asks for when it is back. A spec that changes in between is the next upgrade's.
 
 **Failures** halt the operation as a config rollout's do (§8.3), with the same three annotations. A skip or an abort covers one installer image for the machines concerned (`status.holds.TalosUpgrade`) and is spent when the spec asks for another. A retry starts the machine's turn over from what the node runs now, and a cordon the operator set stays its own to undo.
 
@@ -890,16 +894,22 @@ A node that was not read is unknown to every gate, so a slow or partial pass clo
 ### 8.3 Fail-closed, with escape hatches
 This avoids the CACPPT #262 permablock.
 
-- On failure, `status.operation.failure` is set with the machine, the step, a reason, a message, a suggested remediation and a **token**. The operation keeps the lock and does nothing more: no later node is touched. `RolloutBlocked=OperationFailed` and a `RolloutHalted` Event are emitted, and the phase is `Degraded`.
+- On failure, `status.operation.failure` is set with the machine, the step, a reason, a message, a suggested remediation and a **token**. The operation keeps the lock: no later node is touched, and nothing more is done to this one but what *Halts that end by themselves* below says. `RolloutBlocked=OperationFailed` and a `RolloutHalted` Event are emitted, and the phase is `Degraded`.
 - Human actions, all via annotations on the TalosCluster whose value is the failure's token. The token names one failure, so an annotation left behind from an earlier one never acts on the next. The remediation text spells the annotations out.
   - `talos.jarensaa.github.io/retry=<token>`: begin the failed machine's step again, from what the node runs now.
-  - `talos.jarensaa.github.io/skip-machine=<token>`: leave the failed machine out and continue. Its rendered config is recorded as skipped and is not rolled out to it again; a spec that renders something else is.
+  - `talos.jarensaa.github.io/skip-machine=<token>`: leave the failed machine out and continue. A cordon the operator set on it is undone first, or no other node could be touched: a cordoned node closes every gate. (A machine that is being removed keeps its cordon.) Its rendered config is recorded as skipped and is not rolled out to it again; a spec that renders something else is.
   - `talos.jarensaa.github.io/reboot=<token>`: reboot the failed machine, then halt again for the human to say what follows. For a node that a change broke in a way its revert did not undo, as a kubelet Talos lost (`RolledBackUnhealthy`, §8.5.1), which until then only a reboot by hand repaired. See *A reboot a human asks for* below.
   - `talos.jarensaa.github.io/abort=<token>`: end the operation and leave nodes as they are. What was left of it is recorded and is **not started again**; otherwise the same rollout would begin anew a moment later. A spec that renders anything else for a machine, a revert included, is a new change: it rolls out and clears the record.
 
   Both are recorded in one place and one shape for every kind of operation: `status.holds`, by the type of the operation, as `skipped` and `aborted`, each a map from the machine to what the operation was taking it to (the hash of a config, an installer image). A removal has nothing a machine could be taken to instead, so its entries are empty and stand until the spec asks for the removal anew. A Kubernetes upgrade is not aborted machine by machine: its one entry, under `*`, is the version (§7.4). An etcd defragmentation records nothing: its interval keeps the next one away.
 - Gates that can never become true are reported along with what is false. They are never silently bypassed.
 - A hook that fails halts the operation the same way (`HookFailed`, §6.4): `retry` runs the hook again as a new Job, `skip-machine` leaves out the node whose `preNode` hook failed, `abort` ends the operation.
+
+**Halts that end by themselves.** A halt is for a human, and two kinds of halt have nothing to ask one. Neither goes on to another node, and neither skips a check.
+- **The node is as it was** (`Step.RetryAfter`): an image was not pulled, a system not installed, or a gate stayed closed before anything was sent and before the operator cordoned the node. The failure carries `retryAt`, and the turn then begins again as `retry` would begin it, behind the same gates, unless the operation is paused or outside a window. The delay starts at 30 seconds, or 2 minutes after a timeout, and doubles with every attempt up to an hour. What Talos refuses for what it was asked (`talos.IsRejected`) is refused again, and gets no `retryAt`. That an image does not exist cannot be told from a registry that is down: Talos answers `NotFound` to both.
+- **The node came through late** (`plan.CameThrough`): an upgrade's step timed out from the reboot on, and the node has since done what the step waited for, on the system that was installed. The operation stays halted until that held for the soak without interruption, so that a node that is healthy only now and then does not hide; then the step starts over, and verification follows as ever. The node is not rebooted again.
+
+A node that fell back, one that is never healthy on the new system, and one that could not be drained still wait for a human.
 
 **A reboot a human asks for** (`internal/controller/reboot.go`, `plan.NextRebootStep`). It is the driver's, like every answer to a failure, and the same for every kind whose failures it answers: a config rollout, a Talos or Kubernetes upgrade, a defragmentation. Adding and removing machines do not offer it: a machine that joins is not a member yet, and one that leaves is being reset.
 - It needs `management.upgrades: Enabled`, the capability whose connection (`Upgrader`) already reboots, and no capability of its own (decided by the owner, 2026-10-19). Asked without it, the annotation does nothing, and the remediation says it needs it. Upgrades disabled in the middle of one halt it where it is (`RebootNotAllowed`), with nothing more sent.
@@ -1305,7 +1315,7 @@ Beside them are `talos_operator_rejected_rpcs_total`, the Talos calls the operat
 | `TalosOperatorDown` | critical | No operator has been scraped for 10 minutes. |
 | `TalosOperatorCannotReadState` | warning | The operator cannot read its own resources. |
 | `TalosClusterNotObserved` | warning | The last finished observation is more than 10 minutes old. |
-| `TalosOperationHalted` | critical | An operation failed and waits for a person. |
+| `TalosOperationHalted` | critical | An operation failed and is halted: it waits for a person, or for `retryAt` after a failure that changed nothing (§8.3). |
 | `TalosRolloutBlocked` | warning | A change has waited 30 minutes for anything but a pause or its maintenance window: a closed gate, an approval, a protected change. |
 | `TalosConfigDrift`, `TalosNodeWithoutMachine` | warning | A node does not run what the operator applied and is left so; a node has no TalosMachine. |
 | `TalosVersionsUnreachable` | warning | The spec asks for versions there is no way to. |

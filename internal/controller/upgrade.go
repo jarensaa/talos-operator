@@ -317,6 +317,9 @@ func (r *TalosClusterReconciler) upgradeTurns(ctx context.Context, tc *talosv1al
 		step: func() (string, error) {
 			return r.upgradeStep(ctx, tc, obs, f.of(f.member(tc.Status.Operation.Current.Machine)), timing)
 		},
+		recovered: func() (bool, error) {
+			return r.upgradeCameThrough(ctx, tc, obs, f.of(f.member(tc.Status.Operation.Current.Machine)), timing)
+		},
 	}
 }
 
@@ -336,6 +339,9 @@ func (r *TalosClusterReconciler) beginUpgrade(tc *talosv1alpha1.TalosCluster, na
 			Machine: name,
 			Step:    plan.StepPulling,
 			Image:   op.Targets[name],
+			// What the node is to run is what is installed now, whatever the spec asks for by
+			// the time it is back.
+			System:  m.install.Version + " " + m.install.SchematicID,
 			Attempt: attempt,
 			Since:   r.stamp(),
 		}
@@ -353,6 +359,13 @@ func (r *TalosClusterReconciler) upgradeNode(ctx context.Context, m boundMachine
 		node.BootID = m.node.bootID
 		node.Running = m.running()
 		node.InstallKnown, node.Installed = m.installed()
+
+		// The spec may ask for something else by now; that is the next upgrade's. A step begun by
+		// an operator that did not record what it installs has only the spec to go by.
+		if cur.System != "" {
+			system, known := m.system()
+			node.InstallKnown, node.Installed = known, system == cur.System
+		}
 	}
 
 	// A Node that is not there, or not readable right now: either way nothing is known of it, and
@@ -393,6 +406,9 @@ func (r *TalosClusterReconciler) upgradeStep(ctx context.Context, tc *talosv1alp
 	}
 
 	pre := plan.RebootGate(passOf(obs), m.hostname()).And(obs.policy.Gates())
+	if !cur.Cordoned && slices.Contains([]string{plan.StepPulling, plan.StepDraining}, cur.Step) {
+		pre = pre.And(r.drainable(ctx, m.kubernetesNode()))
+	}
 
 	checks, err := r.verified(ctx, obs, m, cur, node.Reachable, now)
 	if err != nil {
@@ -407,6 +423,8 @@ func (r *TalosClusterReconciler) upgradeStep(ctx context.Context, tc *talosv1alp
 		// The one fact that will say whether the reboot happened.
 		cur.PreRebootBootID = node.BootID
 	}
+
+	action = namePods(action, pods)
 
 	if note, done := answered(op, action, now); done {
 		return note, nil
@@ -428,6 +446,27 @@ func (r *TalosClusterReconciler) upgradeStep(ctx context.Context, tc *talosv1alp
 	}
 
 	return "", nil
+}
+
+// upgradeCameThrough reports whether the node of an upgrade that timed out has since done what the
+// step waited for.
+func (r *TalosClusterReconciler) upgradeCameThrough(ctx context.Context, tc *talosv1alpha1.TalosCluster, obs observation, m boundMachine,
+	timing plan.Timing,
+) (bool, error) {
+	cur := tc.Status.Operation.Current
+	now := r.now()
+
+	node, _, _, err := r.upgradeNode(ctx, m, cur)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errKubernetes, err)
+	}
+
+	checks, err := r.verified(ctx, obs, m, cur, node.Reachable, now)
+	if err != nil {
+		return false, err
+	}
+
+	return plan.CameThrough(stepOf(cur), node, checks, timing, now), nil
 }
 
 // errKubernetes marks a failure of the Kubernetes API in the middle of a step: the pass fails and
@@ -472,14 +511,33 @@ func (r *TalosClusterReconciler) install(ctx context.Context, tc *talosv1alpha1.
 			return retried(ctx, op, "reach the node", err), nil
 		}
 
-		failOperation(op, reason, fmt.Sprintf("could not %s %s; the node still runs what it ran: %v", what, cur.Image, err), now)
+		notDone(op, reason, fmt.Sprintf("could not %s %s; the node still runs what it ran: %v", what, cur.Image, err), err, now)
 
 		return "", nil
+	}
+
+	if kind == plan.Pull {
+		r.warnOfBudgets(ctx, tc, m.kubernetesNode())
 	}
 
 	moveTo(cur, next, now)
 
 	return "", nil
+}
+
+// notDone halts the operation at a pull or an install that failed. What Talos refuses for what it
+// was asked is refused again, so that waits for a human. Anything else may pass, and is tried
+// again: a registry that is down, an install another replica began that is still running. That an
+// image does not exist cannot be told from a registry that does not answer (Talos says NotFound
+// of both), so it is tried again as well, ever more rarely.
+func notDone(op *talosv1alpha1.Operation, reason, message string, err error, now time.Time) {
+	if talos.IsRejected(err) {
+		haltOperation(op, reason, message, now)
+
+		return
+	}
+
+	failOperation(op, reason, message, now)
 }
 
 // reboot asks the node to reboot. The planner only asks for this while the node still has the

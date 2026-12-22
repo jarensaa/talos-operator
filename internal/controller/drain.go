@@ -20,11 +20,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -43,6 +46,7 @@ import (
 // +kubebuilder:rbac:groups="",resources=nodes,verbs=patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=list
 // +kubebuilder:rbac:groups="",resources=pods/eviction,verbs=create
+// +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=list
 
 // mirrorPodAnnotation marks a static pod's reflection in the API. The kubelet runs the pod from a
 // file on the node, so evicting the reflection moves nothing.
@@ -122,17 +126,23 @@ func (e *restEvictor) Evict(ctx context.Context, pod *corev1.Pod) error {
 
 // evict asks Kubernetes to evict the pods, which is what makes PodDisruptionBudgets count: a pod
 // whose budget does not allow it now is refused, and tried again in the next pass. It returns
-// how many pods a budget held back.
-func (r *TalosClusterReconciler) evict(ctx context.Context, pods []corev1.Pod) (int, error) {
+// how many pods a budget held back, and what else kept a pod from being evicted. One pod that
+// cannot be evicted never keeps the others from being asked. A pod nothing would bring back is not
+// evicted.
+func (r *TalosClusterReconciler) evict(ctx context.Context, pods []corev1.Pod) (held int, refused []string, err error) {
 	if r.Evictor == nil {
-		return 0, errors.New("the operator was started without a way to evict pods")
+		return 0, nil, errors.New("the operator was started without a way to evict pods")
 	}
-
-	held := 0
 
 	for i := range pods {
 		pod := &pods[i]
 		if pod.DeletionTimestamp != nil {
+			continue
+		}
+
+		if metav1.GetControllerOf(pod) == nil {
+			refused = append(refused, podName(pod)+" has no controller that would bring it back")
+
 			continue
 		}
 
@@ -144,11 +154,124 @@ func (r *TalosClusterReconciler) evict(ctx context.Context, pods []corev1.Pod) (
 			// The answer of a disruption budget that has nothing to give right now.
 			held++
 		default:
-			return held, fmt.Errorf("evict pod %s/%s: %w", pod.Namespace, pod.Name, err)
+			refused = append(refused, podName(pod)+": "+err.Error())
 		}
 	}
 
-	return held, nil
+	return held, refused, nil
+}
+
+func podName(pod *corev1.Pod) string { return pod.Namespace + "/" + pod.Name }
+
+// maxNamed bounds how many pods or budgets a message names.
+const maxNamed = 5
+
+func some(names []string) string {
+	if len(names) <= maxNamed {
+		return strings.Join(names, ", ")
+	}
+
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxNamed], ", "), len(names)-maxNamed)
+}
+
+// namePods adds to a drain that ran out of time which pods were still there.
+func namePods(action plan.Action, pods []corev1.Pod) plan.Action {
+	if action.Kind != plan.Fail || action.Reason != plan.FailDrainTimeout || len(pods) == 0 {
+		return action
+	}
+
+	names := make([]string, 0, len(pods))
+	for i := range pods {
+		names = append(names, podName(&pods[i]))
+	}
+
+	action.Message += ": " + some(names)
+
+	return action
+}
+
+// drainable is closed while a pod runs on the node that nothing would bring back once it is
+// evicted: one without a controller. `kubectl drain` refuses such a node too. It is asked before
+// the node is cordoned, and before anything is pulled to it.
+func (r *TalosClusterReconciler) drainable(ctx context.Context, nodeName string) plan.Gate {
+	if nodeName == "" {
+		return plan.Gate{Open: true}
+	}
+
+	pods, err := r.podsToDrain(ctx, nodeName)
+	if err != nil {
+		return plan.Gate{Reason: "the node's pods could not be listed: " + err.Error()}
+	}
+
+	var lost []string
+
+	for i := range pods {
+		if pods[i].DeletionTimestamp == nil && metav1.GetControllerOf(&pods[i]) == nil {
+			lost = append(lost, podName(&pods[i]))
+		}
+	}
+
+	if len(lost) > 0 {
+		return plan.Gate{Reason: "draining the node would lose pods that no controller brings back; delete them or give them one: " + some(lost)}
+	}
+
+	return plan.Gate{Open: true}
+}
+
+// eventDrainMayStall is the Event that names the disruption budgets a drain may not get past.
+const eventDrainMayStall = "DrainMayStall"
+
+// warnOfBudgets says, while the node still does its work, which PodDisruptionBudgets allow no
+// eviction of a pod on it even though every pod they cover is healthy. It holds nothing up: some
+// storage and database operators keep such a budget and move their pod, or lift the budget, once
+// they see the node cordoned, and nothing in the budget tells those from one that never gives.
+func (r *TalosClusterReconciler) warnOfBudgets(ctx context.Context, tc *talosv1alpha1.TalosCluster, nodeName string) {
+	log := logf.FromContext(ctx)
+
+	pods, err := r.podsToDrain(ctx, nodeName)
+	if err != nil || len(pods) == 0 {
+		return
+	}
+
+	var budgets policyv1.PodDisruptionBudgetList
+	if err := r.apiReader().List(ctx, &budgets); err != nil {
+		log.Info("the disruption budgets were not read before a drain", "node", nodeName, "error", err.Error())
+
+		return
+	}
+
+	var never []string
+
+	for i := range budgets.Items {
+		if b := &budgets.Items[i]; allowsNone(b) && slices.ContainsFunc(pods, func(pod corev1.Pod) bool { return covers(b, &pod) }) {
+			never = append(never, b.Namespace+"/"+b.Name)
+		}
+	}
+
+	if len(never) == 0 {
+		return
+	}
+
+	log.Info("disruption budgets allow no eviction from a node that is about to be drained", "node", nodeName, "budgets", never)
+
+	if r.Recorder != nil {
+		r.Recorder.Eventf(tc, nil, corev1.EventTypeWarning, eventDrainMayStall, eventActionRollout,
+			"%s is about to be drained, and these PodDisruptionBudgets allow no eviction even with all their pods healthy: %s. "+
+				"Unless something moves those pods once the node is cordoned, the drain will time out", nodeName, some(never))
+	}
+}
+
+// allowsNone reports whether a budget leaves nothing to give when every pod it covers is healthy.
+func allowsNone(b *policyv1.PodDisruptionBudget) bool {
+	st := b.Status
+
+	return st.ObservedGeneration == b.Generation && st.ExpectedPods > 0 && st.DisruptionsAllowed == 0 && st.DesiredHealthy >= st.ExpectedPods
+}
+
+func covers(b *policyv1.PodDisruptionBudget, pod *corev1.Pod) bool {
+	selector, err := metav1.LabelSelectorAsSelector(b.Spec.Selector)
+
+	return err == nil && b.Namespace == pod.Namespace && selector.Matches(labels.Set(pod.Labels))
 }
 
 // nodeToDrain reads the Node of that name and, while the step in flight drains it and it is
@@ -199,14 +322,19 @@ func (r *TalosClusterReconciler) drained(ctx context.Context, tc *talosv1alpha1.
 		return "", true, r.setUnschedulable(ctx, kube, action.Kind == plan.Cordon)
 	}
 
-	held, err := r.evict(ctx, pods)
+	held, refused, err := r.evict(ctx, pods)
 	if err != nil {
 		return "", true, err
 	}
 
+	note := action.Message
 	if held > 0 {
-		return fmt.Sprintf("%s; a PodDisruptionBudget holds %d of them back for now", action.Message, held), true, nil
+		note = fmt.Sprintf("%s; a PodDisruptionBudget holds %d of them back for now", note, held)
 	}
 
-	return action.Message, true, nil
+	if len(refused) > 0 {
+		note += "; not evicted: " + some(refused)
+	}
+
+	return note, true, nil
 }

@@ -710,6 +710,10 @@ func (r *TalosClusterReconciler) removalStep(ctx context.Context, tc *talosv1alp
 	node.Unschedulable = kube != nil && kube.Spec.Unschedulable
 
 	pre := plan.RemovalGate(removalPass(obs, cur), m.knownAs(), cur.Dead).And(obs.policy.Gates())
+	if cur.Step == plan.StepDraining && !cur.Cordoned {
+		pre = pre.And(r.drainable(ctx, m.kubernetesNode()))
+	}
+
 	checks := plan.Gate{Reason: notVerifiedYet}
 
 	if cur.Step == plan.StepVerifying {
@@ -719,6 +723,8 @@ func (r *TalosClusterReconciler) removalStep(ctx context.Context, tc *talosv1alp
 	action := plan.NextRemovalStep(stepOf(cur), node, pre, checks, timing, now)
 	logAnswer(ctx, op, action, pre, "reachable", node.Reachable, "wiped", node.Wiped, "dead", cur.Dead, "etcdMember", node.EtcdMember,
 		"registered", node.Registered, "podsLeft", node.PodsLeft)
+
+	action = namePods(action, pods)
 
 	if note, done := answered(op, action, now); done {
 		return note, nil

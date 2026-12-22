@@ -90,7 +90,7 @@ var (
 	clusterOperationDesc = desc("cluster_operation_in_progress",
 		"Whether an operation holds the cluster: a config rollout or an upgrade, halted or not.", clusterLabels)
 	clusterHaltedDesc = desc("cluster_operation_halted",
-		"Whether the cluster's operation has failed and waits for a person.", clusterLabels)
+		"Whether the cluster's operation has failed and is halted.", clusterLabels)
 	clusterApprovalDesc = desc("cluster_approval_pending",
 		"Whether a change waits for a person's approval.", clusterLabels)
 	clusterCertificateExpiryDesc = desc("cluster_certificate_expiry_timestamp_seconds",

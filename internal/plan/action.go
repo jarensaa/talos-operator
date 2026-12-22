@@ -323,6 +323,49 @@ func (s Step) drain(known, cordoned bool, podsLeft int, pre Gate, t Timing, now 
 	}
 }
 
+// Delays before a turn that failed without changing its node is run again. They double with every
+// attempt. A step that ran out of time has waited long already, and is said to have halted for
+// long enough that an alert on it fires.
+const (
+	retryBase        = 30 * time.Second
+	retryBaseTimeout = 2 * time.Minute
+	retryMax         = time.Hour
+)
+
+// RetryAfter is how long after a failure at this step the operator runs the turn again by itself;
+// false when only a human may. It is true of a failure that left the node as it was: nothing was
+// taken from it, and the turn starts over from what it runs then, behind the same gates. That is
+//   - an image that was not pulled, or a system that was not installed: the inactive boot slot is
+//     no part of what the node runs;
+//   - a gate that stayed closed, or a node that did not answer, before anything was sent or the
+//     node was cordoned. A try that timed out was never sent (nextTrying);
+//   - a config that was only looked at and never applied.
+//
+// A cordoned node is never one of them.
+func (s Step) RetryAfter(reason string, attempt int) (time.Duration, bool) {
+	if s.Cordoned {
+		return 0, false
+	}
+
+	base := retryBaseTimeout
+
+	switch {
+	case reason == FailImagePull && s.Name == StepPulling, reason == FailInstall && s.Name == StepInstalling:
+		base = retryBase
+	case reason == FailTimeout && (s.Name == StepPulling || s.Name == StepInstalling || s.Name == StepTrying):
+	case reason == FailTimeout && s.Name == StepVerifying && s.DesiredHash != "" && !s.tried():
+	case reason == FailDrainTimeout && s.Name == StepDraining:
+	default:
+		return 0, false
+	}
+
+	for i := 1; i < attempt && base < retryMax; i++ {
+		base *= 2
+	}
+
+	return min(base, retryMax), true
+}
+
 func pods(n int) string {
 	if n == 1 {
 		return "1 pod"

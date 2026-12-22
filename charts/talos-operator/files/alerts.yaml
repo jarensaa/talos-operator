@@ -48,12 +48,14 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: A {{ $labels.type }} of {{ $labels.taloscluster }} has failed and waits for a person.
+          summary: A {{ $labels.type }} of {{ $labels.taloscluster }} has failed and is halted.
           description: >-
             The {{ $labels.type }} of {{ $labels.taloscluster }} is halted at
             {{ $labels.step }}{{ if $labels.machine }} on {{ $labels.machine }}{{ end }}{{ if $labels.hook }} in a {{ $labels.hook }} hook{{ end }}{{ if $labels.reason }} ({{ $labels.reason }}){{ end }}.
-            It holds the cluster until someone retries it, skips the machine or aborts it:
-            status.operation.failure of the TalosCluster says what happened and what to do.
+            It holds the cluster until someone retries it, skips the machine or aborts it. The
+            operator tries again by itself after a failure that changed nothing on the machine:
+            status.operation.failure of the TalosCluster says what happened, what to do, and in
+            retryAt when that is.
 
       - alert: TalosRolloutBlocked
         expr: >-
