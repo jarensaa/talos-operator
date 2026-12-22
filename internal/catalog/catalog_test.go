@@ -84,7 +84,7 @@ func (u *upstream) serve(t *testing.T) string {
 		}
 
 		answers := map[string]string{
-			"/versions":                                               `["v1.13.0","v1.13.9","v1.14.0","v1.14.2","v1.15.0-alpha.1","latest"]`,
+			"/versions":                                               `["v1.13.0","v1.13.9","v1.14.0","v1.14.2","v1.15.0-beta.1","v1.15.0-rc.0"]`,
 			"/schematics/" + schematic:                                "customization: {}\n",
 			"/schematics/" + extended:                                 extendedSchematic,
 			"/version/v1.14.2/extensions/official":                    `[{"name":"siderolabs/amazon-ena"},{"name":"siderolabs/intel-hd-audio"}]`,
@@ -156,9 +156,14 @@ func TestHTTP(t *testing.T) {
 	h := &HTTP{KubernetesReleases: base}
 	ctx := context.Background()
 
-	versions, err := h.TalosVersions(ctx, base)
+	versions, err := h.TalosVersions(ctx, base, false)
 	if err != nil || !slices.Equal(versions, []string{"v1.13.0", "v1.13.9", "v1.14.0", "v1.14.2"}) {
 		t.Fatalf("releases only, no pre-release and no alias: got %v, %v", versions, err)
+	}
+
+	versions, err = h.TalosVersions(ctx, base, true)
+	if err != nil || !slices.Equal(versions, []string{"v1.13.0", "v1.13.9", "v1.14.0", "v1.14.2", "v1.15.0-rc.0"}) {
+		t.Fatalf("release candidates too, for who asks for them, and no alpha: got %v, %v", versions, err)
 	}
 
 	if err := h.Installer(ctx, base, "metal", schematic, "v1.14.2", false); err != nil {
@@ -327,7 +332,7 @@ func TestHTTPTellsAnOutageFromAnAbsence(t *testing.T) {
 		}
 	}
 
-	if _, err := h.TalosVersions(ctx, base); err == nil {
+	if _, err := h.TalosVersions(ctx, base, false); err == nil {
 		t.Error("versions: an error was expected")
 	}
 
@@ -459,7 +464,7 @@ func TestHTTPAsksOnlyOverHTTPS(t *testing.T) {
 	ctx := context.Background()
 
 	for _, base := range []string{"http://factory.example.com", "ftp://factory.example.com", "factory.example.com", ""} {
-		if _, err := (&HTTP{}).TalosVersions(ctx, base); err == nil || !strings.Contains(err.Error(), "URL") {
+		if _, err := (&HTTP{}).TalosVersions(ctx, base, false); err == nil || !strings.Contains(err.Error(), "URL") {
 			t.Errorf("%q: got %v", base, err)
 		}
 
@@ -480,7 +485,7 @@ func TestHTTPAsksOnlyOverHTTPS(t *testing.T) {
 	}))
 	defer redirecting.Close()
 
-	if versions, err := (&HTTP{}).TalosVersions(ctx, redirecting.URL); err == nil {
+	if versions, err := (&HTTP{}).TalosVersions(ctx, redirecting.URL, false); err == nil {
 		t.Fatalf("a redirect to plain HTTP was followed: %v", versions)
 	}
 }
@@ -497,7 +502,7 @@ func TestCached(t *testing.T) {
 	everything := func() (yes, no error) {
 		t.Helper()
 
-		if v, err := c.TalosVersions(ctx, "https://factory.example.com"); err != nil || len(v) != 1 {
+		if v, err := c.TalosVersions(ctx, "https://factory.example.com", false); err != nil || len(v) != 1 {
 			t.Fatalf("got %v, %v", v, err)
 		}
 
@@ -548,7 +553,7 @@ func TestCached(t *testing.T) {
 	fake.Err = errors.New("no route to host")
 
 	for range 3 {
-		if _, err := c.TalosVersions(ctx, "https://factory.example.com"); err == nil {
+		if _, err := c.TalosVersions(ctx, "https://factory.example.com", false); err == nil {
 			t.Fatal("an error was expected")
 		}
 	}
@@ -560,7 +565,7 @@ func TestCached(t *testing.T) {
 	clock = clock.Add(DefaultRetry)
 	fake.Err = nil
 
-	if _, err := c.TalosVersions(ctx, "https://factory.example.com"); err != nil || fake.Asked != 13 {
+	if _, err := c.TalosVersions(ctx, "https://factory.example.com", false); err != nil || fake.Asked != 13 {
 		t.Fatalf("got %v after %d questions", err, fake.Asked)
 	}
 }

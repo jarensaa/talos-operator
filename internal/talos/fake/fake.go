@@ -71,7 +71,7 @@ const (
 	MethodNodeHealth     = "NodeHealth"
 	MethodLogs           = "Logs"
 	// What is read of a node's firmware.
-	MethodSecureBoot   = "SecureBoot"
+	MethodSecurity     = "Security"
 	MethodSecureBootDB = "SecureBootDB"
 )
 
@@ -99,7 +99,7 @@ var methodReads = map[string]bool{
 	MethodMembers:                 true,
 	MethodEtcdMembers:             true,
 	MethodEtcdStatus:              true,
-	MethodSecureBoot:              true,
+	MethodSecurity:                true,
 	MethodSecureBootDB:            true,
 	MethodHealthCheck:             true,
 	MethodKubernetesUpgradeChecks: true,
@@ -193,6 +193,8 @@ type Node struct {
 	// firmware trusts to boot.
 	SecureBoot   bool
 	SecureBootDB talos.SecureBootDB
+	// SELinuxEnforcing is whether the node's kernel enforces the SELinux policy.
+	SELinuxEnforcing bool
 	// Maintenance is true for a machine that has no config and waits for one: it answers nobody
 	// who comes with the cluster's credentials, is no member of anything, and takes a config
 	// from whoever hands it one over a maintenance connection. Everything else the Node says is
@@ -538,7 +540,7 @@ func (m *maintenance) Probe(ctx context.Context) (talos.Candidate, error) {
 		return talos.Candidate{}, err
 	}
 
-	return talos.Candidate{Stage: talos.StageMaintenance, UUID: n.SystemInformation.UUID}, nil
+	return talos.Candidate{Stage: talos.StageMaintenance, UUID: n.SystemInformation.UUID, Version: n.Version.Tag}, nil
 }
 
 // Fits implements talos.Maintenance.
@@ -934,14 +936,14 @@ func (r *reader) Volumes(ctx context.Context, node netip.Addr) ([]talos.Volume, 
 	return slices.Clone(n.Volumes), nil
 }
 
-// SecureBoot implements talos.Reader.
-func (r *reader) SecureBoot(ctx context.Context, node netip.Addr) (bool, error) {
-	n, err := r.s.record(ctx, Call{Method: MethodSecureBoot, Node: node})
+// Security implements talos.Reader.
+func (r *reader) Security(ctx context.Context, node netip.Addr) (talos.Security, error) {
+	n, err := r.s.record(ctx, Call{Method: MethodSecurity, Node: node})
 	if err != nil {
-		return false, err
+		return talos.Security{}, err
 	}
 
-	return n.SecureBoot, nil
+	return talos.Security{SecureBoot: n.SecureBoot, SELinuxEnforcing: n.SELinuxEnforcing}, nil
 }
 
 // SecureBootDB implements talos.Reader.

@@ -47,6 +47,10 @@ type repository struct {
 	rollout, workers, patch string
 	// extra is appended to the TalosCluster's spec.
 	extra string
+	// acknowledged is spec.versions.acknowledged.
+	acknowledged []string
+	// controlPlanes is the YAML of the control-plane pool's config.
+	controlPlanes string
 }
 
 func valid() repository { return repository{talos: "v1.14.2", kubernetes: "1.37.1"} }
@@ -75,6 +79,7 @@ spec:
   versions:
     talos: ` + r.talos + `
     kubernetes: ` + r.kubernetes + `
+    acknowledged: [` + strings.Join(r.acknowledged, ", ") + `]
   configGeneration:
     versionContract: ` + cmp.Or(r.contract, "v1.13") + `
     installer:
@@ -87,6 +92,11 @@ spec:
 
 	cluster += indent(r.extra, "  ")
 
+	controlPlanes := ""
+	if r.controlPlanes != "" {
+		controlPlanes = "  config:\n" + indent(r.controlPlanes, "    ")
+	}
+
 	pools := `apiVersion: talos.jarensaa.github.io/v1alpha1
 kind: TalosMachinePool
 metadata:
@@ -95,7 +105,7 @@ metadata:
 spec:
   clusterRef: {name: my-cluster}
   role: ControlPlane
----
+` + controlPlanes + `---
 apiVersion: talos.jarensaa.github.io/v1alpha1
 kind: TalosMachinePool
 metadata:
@@ -295,6 +305,10 @@ func TestTheStepFromTheBase(t *testing.T) {
 	base := repository{talos: "v1.13.5", kubernetes: "1.36.2"}
 	next := valid()
 
+	next.acknowledged = []string{
+		"talos-1.14/flexvolume", "talos-1.14/nts", "talos-1.14/tls-1.3", "talos-1.14/dhcp-search-domains", "talos-1.14/etcd-metrics-port",
+	}
+
 	problems, _ := run(t, validate.Options{Paths: []string{next.write(t)}, Base: []string{base.write(t)}, Source: upstream()})
 	if len(problems) != 0 {
 		t.Fatalf("an upgrade of both, Talos first, must pass: %q", problems)
@@ -316,6 +330,67 @@ func TestTheStepFromTheBase(t *testing.T) {
 	// And a cluster that names none itself, as before adoption, has nothing to check about them.
 	problems, skipped := run(t, validate.Options{Paths: []string{empty}, Source: upstream()})
 	if len(problems) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0], "names no versions yet") {
+		t.Fatalf("problems %q, skipped %q", problems, skipped)
+	}
+}
+
+// What the release on the way asks for is checked against the base: that is what the nodes run when
+// the upgrade starts.
+func TestWhatTheReleasesAskFor(t *testing.T) {
+	const (
+		ipvs   = "- inline: |\n    apiVersion: v1alpha1\n    kind: KubeProxyConfig\n    mode: ipvs\n"
+		module = "- inline: |\n    apiVersion: v1alpha1\n    kind: KernelModuleConfig\n    name: ip_vs\n"
+		secret = "- secretKeyRef: {name: registry-credentials, key: config.yaml}\n"
+	)
+
+	source := upstream()
+	source.Installers[schematic+" v1.15.0"] = true
+
+	at := func(talos, contract, config string, acknowledged ...string) repository {
+		repo := valid()
+		repo.talos, repo.contract, repo.acknowledged = talos, contract, acknowledged
+
+		repo.controlPlanes = config
+
+		return repo
+	}
+
+	check := func(base, next repository) (problems, skipped []string) {
+		return run(t, validate.Options{Paths: []string{next.write(t)}, Base: []string{base.write(t)}, Source: source})
+	}
+
+	all := []string{"talos-1.15/ipvs", "talos-1.15/image-gc"}
+
+	// Nothing is wrong, and nobody said they looked.
+	problems, skipped := check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", ""))
+	if len(problems) != 2 || !strings.Contains(problems[0], "spec.versions.acknowledged lists "+all[0]) ||
+		!strings.Contains(problems[1], all[1]) {
+		t.Fatalf("problems %q", problems)
+	}
+
+	// What only a node knows is left to the operator, and that is said.
+	if last := skipped[len(skipped)-1]; !strings.Contains(last, "talos-1.15/lockdown") || !strings.Contains(last, "status.readiness") {
+		t.Fatalf("skipped %q", skipped)
+	}
+
+	if problems, _ = check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", "", all...)); len(problems) != 0 {
+		t.Fatalf("acknowledged: %q", problems)
+	}
+
+	// A repair does not come with the upgrade it is for: the nodes do not run it yet.
+	problems, _ = check(at("v1.14.2", "v1.14", ipvs), at("v1.15.0", "v1.14", ipvs+module, all...))
+	if len(problems) != 1 || !strings.Contains(problems[0], "talos-1.15/ipvs-kube-proxy") ||
+		!strings.Contains(problems[0], "a change of its own") {
+		t.Fatalf("problems %q", problems)
+	}
+
+	if problems, _ = check(at("v1.14.2", "v1.14", ipvs+module), at("v1.15.0", "v1.14", ipvs+module, all...)); len(problems) != 0 {
+		t.Fatalf("repaired before: %q", problems)
+	}
+
+	// With a part of the config in a Secret nothing is certain, and nothing is claimed.
+	problems, skipped = check(at("v1.14.2", "v1.14", ipvs+secret), at("v1.15.0", "v1.14", ipvs+secret, all...))
+	if len(problems) != 0 || !strings.Contains(strings.Join(skipped, "\n"), "talos-1.15/ipvs-kube-proxy") {
 		t.Fatalf("problems %q, skipped %q", problems, skipped)
 	}
 }

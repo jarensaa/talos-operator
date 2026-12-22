@@ -473,3 +473,47 @@ func TestWhatCannotBeReadIsAnError(t *testing.T) {
 		t.Fatal("a run without a source must be an error")
 	}
 }
+
+// A cluster is not taken to a release candidate unless it says it tracks them, however new it is;
+// one that does goes on to the release once that exists.
+func TestReleaseCandidatesAreForWhoTracksThem(t *testing.T) {
+	source := upstream()
+	source.Talos = []string{"v1.14.1", "v1.14.2", "v1.15.0-rc.0", "v1.15.0-rc.1"}
+	source.Installers[schematic+" v1.15.0-rc.1"] = true
+
+	stable := cluster("my-cluster", "v1.14.2", "1.37.1")
+	tracking := strings.Replace(stable, "  versions:\n", "  versions:\n    channel: Candidate\n", 1)
+
+	opts := func(content string) bump.Options {
+		return bump.Options{Paths: []string{repository(t, map[string]string{"cluster.yaml": content})}, Source: source}
+	}
+
+	if got := step(t, run(t, opts(strings.Replace(stable, "v1.14.2", "v1.14.1", 1)))); got != "Talos v1.14.1 to v1.14.2" {
+		t.Fatalf("a patch release of the minor before goes on: got %q", got)
+	}
+
+	if got := step(t, run(t, opts(stable))); got != "" {
+		t.Fatalf("a cluster on stable releases was taken to a candidate: %q", got)
+	}
+
+	next := run(t, opts(tracking))
+	if got := step(t, next); got != "Talos v1.14.2 to v1.15.0-rc.1" {
+		t.Fatalf("got %q", got)
+	}
+
+	// What somebody has to look at first comes with it, and does not stand in the way of writing it.
+	asked := make([]string, 0, len(next.Outcomes[0].Acknowledge))
+	for _, f := range next.Outcomes[0].Acknowledge {
+		asked = append(asked, f.Acknowledge)
+	}
+
+	if strings.Join(asked, " ") != "talos-1.15/ipvs" || len(next.Outcomes[0].Problems) != 0 {
+		t.Fatalf("to acknowledge %q, problems %q", asked, next.Outcomes[0].Problems)
+	}
+
+	source.Talos = append(source.Talos, "v1.15.0")
+
+	if got := step(t, run(t, opts(strings.Replace(tracking, "v1.14.2", "v1.15.0-rc.1", 1)))); got != "Talos v1.15.0-rc.1 to v1.15.0" {
+		t.Fatalf("got %q", got)
+	}
+}

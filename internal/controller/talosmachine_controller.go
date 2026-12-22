@@ -286,7 +286,7 @@ func (r *TalosMachineReconciler) observeCandidate(ctx context.Context, tc *talos
 		return provisionable(problem.status, problem.reason, "%s", problem.msg)
 	}
 
-	problems, err := who.connection.Fits(ctx, rendered.Bytes)
+	problems, err := who.fits(ctx, tc, rendered.Bytes)
 
 	switch {
 	case err != nil:

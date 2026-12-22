@@ -43,6 +43,8 @@ type nodeFacts struct {
 	bootID string
 	// secureBoot is whether the node's firmware enforces Secure Boot; nil when it was not read.
 	secureBoot *bool
+	// selinuxEnforcing is whether the node's kernel enforces SELinux; nil when it was not read.
+	selinuxEnforcing *bool
 	// persistentConfig is the raw persistent config; nil when the node has none, as after
 	// booting from disk. The same care applies as for activeConfig.
 	persistentConfig []byte

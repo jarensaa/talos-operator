@@ -65,12 +65,11 @@ func UpgradeProblem(from, target, kubernetesVersion string) string {
 		return why
 	}
 
-	current, err := version.ParseGeneric(from)
-	if err != nil {
+	if _, err := version.ParseGeneric(from); err != nil {
 		return fmt.Sprintf("unparsable version %q", from)
 	}
 
-	if version.MustParseGeneric(target).LessThan(current) {
+	if older(target, from) {
 		return fmt.Sprintf("%s is older than %s, and downgrades are not supported", target, from)
 	}
 
@@ -100,6 +99,19 @@ func UpgradeProblem(from, target, kubernetesVersion string) string {
 	}
 
 	return ""
+}
+
+// older reports whether a release comes before another. A release candidate comes before its
+// release.
+func older(a, b string) bool {
+	va, errA := version.ParseSemantic(a)
+	vb, errB := version.ParseSemantic(b)
+
+	if errA != nil || errB != nil {
+		return version.MustParseGeneric(a).LessThan(version.MustParseGeneric(b))
+	}
+
+	return va.LessThan(vb)
 }
 
 // ContractProblem says which of the nodes, by the Talos versions they run (node name to tag), is

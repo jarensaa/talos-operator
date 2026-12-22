@@ -27,6 +27,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
+	"github.com/jarensaa/talos-operator/internal/plan"
 	"github.com/jarensaa/talos-operator/internal/talos/fake"
 )
 
@@ -93,6 +94,30 @@ var _ = Describe("Raising the version contract", func() {
 		for _, n := range rolloutNodes {
 			Expect(bytes.Contains(h.scenario.Node(n.addr).Config.Active, []byte(newForm))).To(BeTrue(), n.name)
 		}
+	})
+
+	It("goes on to the contract of 1.15, which moves etcd's authority", func() {
+		for _, n := range rolloutNodes {
+			role := talosmachine.TypeWorker
+			if n.role == talosv1alpha1.MachineRoleControlPlane {
+				role = talosmachine.TypeControlPlane
+			}
+
+			next := liveConfig(role)
+			h.scenario.UpdateNode(n.addr, func(n *fake.Node) { n.Config.Active, n.Version.Tag = next, "v1.15.0" })
+		}
+
+		raise("v1.15")
+		Expect(h.blocked().Reason).To(Equal(talosv1alpha1.ReasonMigrationDelayed), h.blocked().Message)
+
+		h.advance(plan.DefaultMigrationDelay)
+		h.runUntil("the contract is raised", func() bool { return h.idle() && len(h.tc.Status.History) == 1 })
+		h.settle(nil)
+
+		Expect(h.tc.Status.History[0].Outcome).To(Equal(talosv1alpha1.OperationSucceeded), h.tc.Status.History[0].Message)
+		Expect(h.inSync().Status).To(Equal(metav1.ConditionTrue), h.inSync().Message)
+		Expect(h.tc.Status.Readiness.Migrations).To(BeEmpty())
+		Expect(string(h.scenario.Node(cpAddr).Config.Active)).To(ContainSubstring("kind: EtcdCAConfig"))
 	})
 
 	It("refuses it while the change also touches the cluster's identity", func() {

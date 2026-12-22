@@ -21,6 +21,8 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -97,8 +99,10 @@ func remember[T any](c *Cached, key string, ask func() (T, error)) (T, error) {
 }
 
 // TalosVersions implements Source.
-func (c *Cached) TalosVersions(ctx context.Context, factoryURL string) ([]string, error) {
-	return remember(c, "talos "+factoryURL, func() ([]string, error) { return c.Source.TalosVersions(ctx, factoryURL) })
+func (c *Cached) TalosVersions(ctx context.Context, factoryURL string, candidates bool) ([]string, error) {
+	return remember(c, fmt.Sprintf("talos %s %t", factoryURL, candidates), func() ([]string, error) {
+		return c.Source.TalosVersions(ctx, factoryURL, candidates)
+	})
 }
 
 // Installer implements Source.
@@ -135,7 +139,7 @@ func (c *Cached) Image(ctx context.Context, image string) error {
 // answer to everything.
 type Fake struct {
 	mu sync.Mutex
-	// Talos is what TalosVersions lists.
+	// Talos is what TalosVersions lists: with release candidates only when it is asked for them.
 	Talos []string
 	// Installers holds the installers that exist, as "<schematic> <version>".
 	Installers map[string]bool
@@ -164,12 +168,12 @@ func (f *Fake) asked() error {
 }
 
 // TalosVersions implements Source.
-func (f *Fake) TalosVersions(context.Context, string) ([]string, error) {
+func (f *Fake) TalosVersions(_ context.Context, _ string, candidates bool) ([]string, error) {
 	if err := f.asked(); err != nil {
 		return nil, err
 	}
 
-	return f.Talos, nil
+	return slices.DeleteFunc(slices.Clone(f.Talos), func(tag string) bool { return !candidates && strings.Contains(tag, "-") }), nil
 }
 
 // Installer implements Source.

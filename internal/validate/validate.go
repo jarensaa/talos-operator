@@ -34,6 +34,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config"
@@ -63,6 +64,9 @@ type Finding struct {
 	Message string
 	// Skipped marks something that was not checked and why. It fails nothing.
 	Skipped bool
+	// Acknowledge names the entry of a release record that somebody has to look at: nothing is
+	// wrong, and the operator does not start the upgrade before spec.versions.acknowledged lists it.
+	Acknowledge string
 }
 
 func (f Finding) String() string { return f.Object + ": " + f.Message }
@@ -124,7 +128,7 @@ func Run(ctx context.Context, opts Options) ([]Finding, error) {
 	for _, tc := range loaded.clusters {
 		c := &check{ctx: ctx, opts: opts, now: now(), all: loaded, tc: tc, object: "TalosCluster " + named(tc)}
 		if base != nil {
-			c.before = find(base.clusters, tc.Namespace, tc.Name)
+			c.before, c.base = find(base.clusters, tc.Namespace, tc.Name), base
 		}
 
 		c.cluster()
@@ -282,6 +286,8 @@ type check struct {
 	all    *manifests
 	tc     *talosv1alpha1.TalosCluster
 	before *talosv1alpha1.TalosCluster
+	// base is the manifests before is of; nil when it is.
+	base   *manifests
 	object string
 
 	findings []Finding
@@ -355,6 +361,7 @@ func (c *check) cluster() {
 
 	c.upstream()
 	c.renders()
+	c.releases(versions.Acknowledged)
 }
 
 // versions checks what can be told from the versions the spec names alone. It reports whether
@@ -363,6 +370,12 @@ func (c *check) versions(to talosv1alpha1.Versions) bool {
 	want := plan.VersionState{Talos: to.Talos, Kubernetes: to.Kubernetes}
 
 	if ok, why := talos.SupportsTalos(want.Talos); !ok {
+		c.problem("versions.talos: %s", why)
+
+		return false
+	}
+
+	if why := to.ChannelProblem(); why != "" {
 		c.problem("versions.talos: %s", why)
 
 		return false
@@ -432,11 +445,13 @@ func (c *check) installers() []adopt.Install {
 	return out
 }
 
-func (c *check) pools() []*talosv1alpha1.TalosMachinePool {
+func (c *check) pools() []*talosv1alpha1.TalosMachinePool { return poolsOf(c.all, c.tc) }
+
+func poolsOf(all *manifests, tc *talosv1alpha1.TalosCluster) []*talosv1alpha1.TalosMachinePool {
 	var out []*talosv1alpha1.TalosMachinePool
 
-	for _, pool := range c.all.pools {
-		if pool.Namespace == c.tc.Namespace && pool.Spec.ClusterRef.Name == c.tc.Name {
+	for _, pool := range all.pools {
+		if pool.Namespace == tc.Namespace && pool.Spec.ClusterRef.Name == tc.Name {
 			out = append(out, pool)
 		}
 	}
@@ -499,90 +514,147 @@ func (c *check) policy() {
 	}
 }
 
+// machine is a machine of the files with the config it renders.
+type machine struct {
+	about, name  string
+	controlPlane bool
+	// raw is the rendered config; nil when it does not render, and problem then says why.
+	raw     []byte
+	problem string
+	// fromSecrets is how many of its config sources come from a Secret, and were left out.
+	fromSecrets int
+}
+
+// reads is what rendering a cluster reads: the shared configs of its files, and a secrets bundle
+// made up for the purpose. Empty with a reason when there can be none.
+func reads(all *manifests, tc *talosv1alpha1.TalosCluster) (reader client.Reader, problem string) {
+	encoded, err := madeUp(adopt.VersionContract(&tc.Spec))
+	if err != nil {
+		return nil, err.Error()
+	}
+
+	ref := tc.SecretsReference()
+
+	return &files{all: all, namespace: tc.Namespace, secret: &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: tc.Namespace, Name: ref.Name},
+		Data:       map[string][]byte{ref.Key: encoded},
+	}}, ""
+}
+
+var (
+	bundlesMu sync.Mutex
+	bundles   = map[string][]byte{}
+)
+
+// madeUp is a secrets bundle of nobody's, to render with at a version contract. Its keys take a
+// while to make and nothing depends on which they are: one is made for all runs of a process.
+func madeUp(versionContract string) ([]byte, error) {
+	contract, err := config.ParseContractFromVersion(versionContract)
+	if err != nil {
+		return nil, fmt.Errorf("configGeneration.versionContract: %w", err)
+	}
+
+	bundlesMu.Lock()
+	defer bundlesMu.Unlock()
+
+	if known, ok := bundles[versionContract]; ok {
+		return known, nil
+	}
+
+	bundle, err := secrets.NewBundle(secrets.NewClock(), contract)
+	if err != nil {
+		return nil, fmt.Errorf("no secrets could be made up to render with: %w", err)
+	}
+
+	encoded, err := adopt.EncodeBundle(bundle)
+	if err != nil {
+		return nil, fmt.Errorf("no secrets could be made up to render with: %w", err)
+	}
+
+	bundles[versionContract] = encoded
+
+	return encoded, nil
+}
+
+// machinesOf renders every machine the files hold of a cluster.
+func machinesOf(ctx context.Context, reader client.Reader, all *manifests, tc *talosv1alpha1.TalosCluster) []machine {
+	var out []machine
+
+	for _, pool := range poolsOf(all, tc) {
+		for _, tm := range all.machines {
+			if tm.Namespace != tc.Namespace || tm.Spec.PoolRef.Name != pool.Name {
+				continue
+			}
+
+			m := machine{about: "TalosMachine " + named(tm), name: tm.Name, controlPlane: pool.Spec.Role == talosv1alpha1.MachineRoleControlPlane}
+			cluster, pool, tm, fromSecrets := withoutSecrets(tc, pool, tm)
+			m.fromSecrets = fromSecrets
+
+			rendering, problem, err := controller.RenderMachine(ctx, reader, cluster, pool, tm)
+			if err != nil {
+				problem = err.Error()
+			}
+
+			if m.problem = problem; problem == "" {
+				m.raw = rendering.Bytes
+			}
+
+			out = append(out, m)
+		}
+	}
+
+	return out
+}
+
 // renders renders the config of every machine the files hold, with secrets made up for the
 // purpose. It finds a spec that does not render at the versions it names, and a config document
 // Talos does not take, and it asks whether the images of the Kubernetes components the rendered
 // configs name exist: those are what a Kubernetes upgrade pulls. It says nothing about what the
 // change would do to a node: that takes the node's own config, which only the operator sees.
 func (c *check) renders() {
-	spec := &c.tc.Spec
-	pinned := adopt.VersionContract(spec)
-	if pinned == "" {
+	if adopt.VersionContract(&c.tc.Spec) == "" {
 		c.skipped("it names no version contract yet (adoption fills it in), so no config was rendered")
 
 		return
 	}
 
-	contract, err := config.ParseContractFromVersion(pinned)
-	if err != nil {
-		c.problem("configGeneration.versionContract: %v", err)
+	reader, problem := reads(c.all, c.tc)
+	if problem != "" {
+		c.problem("%s", problem)
 
 		return
 	}
-
-	bundle, err := secrets.NewBundle(secrets.NewClock(), contract)
-	if err != nil {
-		c.problem("no secrets could be made up to render with: %v", err)
-
-		return
-	}
-
-	encoded, err := adopt.EncodeBundle(bundle)
-	if err != nil {
-		c.problem("no secrets could be made up to render with: %v", err)
-
-		return
-	}
-
-	ref := c.tc.SecretsReference()
-	reader := &files{all: c.all, namespace: c.tc.Namespace, secret: &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: c.tc.Namespace, Name: ref.Name},
-		Data:       map[string][]byte{ref.Key: encoded},
-	}}
 
 	rendered := 0
 
 	var images []string
 
-	for _, pool := range c.pools() {
-		for _, tm := range c.all.machines {
-			if tm.Namespace != c.tc.Namespace || tm.Spec.PoolRef.Name != pool.Name {
-				continue
-			}
+	for _, m := range machinesOf(c.ctx, reader, c.all, c.tc) {
+		if m.fromSecrets > 0 {
+			c.findings = append(c.findings, Finding{Object: m.about, Skipped: true, Message: fmt.Sprintf(
+				"%d of its config sources come from a Secret, which this check does not have: it was rendered without them, "+
+					"and what they hold was not checked", m.fromSecrets)})
+		}
 
-			about := "TalosMachine " + named(tm)
+		if m.problem != "" {
+			c.findings = append(c.findings, Finding{Object: m.about, Message: "its config does not render: " +
+				m.problem + withoutThem(m.fromSecrets)})
 
-			tc, pool, tm, fromSecrets := withoutSecrets(c.tc, pool, tm)
-			if fromSecrets > 0 {
-				c.findings = append(c.findings, Finding{Object: about, Skipped: true, Message: fmt.Sprintf(
-					"%d of its config sources come from a Secret, which this check does not have: it was rendered without them, "+
-						"and what they hold was not checked", fromSecrets)})
-			}
+			continue
+		}
 
-			rendering, problem, err := controller.RenderMachine(c.ctx, reader, tc, pool, tm)
-			if err != nil {
-				problem = err.Error()
-			}
+		rendered++
 
-			if problem != "" {
-				c.findings = append(c.findings, Finding{Object: about, Message: "its config does not render: " + problem + withoutThem(fromSecrets)})
+		named, err := talos.KubernetesImages(m.raw)
+		if err != nil {
+			c.findings = append(c.findings, Finding{Object: m.about, Message: "its rendered config cannot be read back: " + err.Error()})
 
-				continue
-			}
+			continue
+		}
 
-			rendered++
-
-			named, err := talos.KubernetesImages(rendering.Bytes)
-			if err != nil {
-				c.findings = append(c.findings, Finding{Object: about, Message: "its rendered config cannot be read back: " + err.Error()})
-
-				continue
-			}
-
-			for _, image := range named {
-				if !slices.Contains(images, image) {
-					images = append(images, image)
-				}
+		for _, image := range named {
+			if !slices.Contains(images, image) {
+				images = append(images, image)
 			}
 		}
 	}

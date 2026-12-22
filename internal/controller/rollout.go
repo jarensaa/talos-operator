@@ -120,6 +120,7 @@ func (r *TalosClusterReconciler) planRollout(ctx context.Context, tc *talosv1alp
 		Policy:         obs.policy,
 
 		ContractProblem: contractProblem(tc, versions),
+		ContractWait:    r.contractWait(tc),
 	}, passOf(obs))
 
 	// An abort covers the configs that were being rolled out. Once the spec renders anything

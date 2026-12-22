@@ -318,6 +318,12 @@ func TestUpgradeInvariants(t *testing.T) {
 	}
 }
 
+const (
+	asksChange = "talos-1.15/multipath"
+	asksRead   = "talos-1.15/containerd-v4"
+	asksHuman  = "talos-1.15/ipvs"
+)
+
 func upgradable(name string, controlPlane bool) UpgradeMachine {
 	return UpgradeMachine{
 		Name: name, ControlPlane: controlPlane, Current: true,
@@ -412,6 +418,14 @@ func TestPlanUpgradeBlocks(t *testing.T) {
 			BlockUnverified, "cp-1: what its firmware trusts"},
 		{"what is known to be wrong outranks what is not known", []UpgradeMachine{unasked, untrusting}, UpgradeSettings{}, openPass,
 			BlockIncompatible, w2},
+		// What the release asks for refuses the upgrade of every machine: what was found first, then
+		// what is not known, then what only a human can say.
+		{"a finding", change, UpgradeSettings{Release: Release{Problems: []string{asksChange}, Unread: []string{asksRead},
+			Unacknowledged: []string{asksHuman}}}, openPass, BlockIncompatible, asksChange},
+		{"a check that could not be made", change, UpgradeSettings{Release: Release{Unread: []string{asksRead},
+			Unacknowledged: []string{asksHuman}}}, openPass, BlockUnverified, asksRead},
+		{"what nobody acknowledged", change, UpgradeSettings{Policy: pausedPolicy, Release: Release{Unacknowledged: []string{asksHuman}}},
+			openPass, BlockUnacknowledged, asksHuman},
 		{wordPaused, change, UpgradeSettings{Policy: pausedPolicy}, openPass, BlockPaused, "spec.paused"},
 		{"stale status", append(slices.Clone(change), stale), UpgradeSettings{}, openPass, BlockNotCurrent, w2},
 		{"an aborted upgrade is not started again", change,

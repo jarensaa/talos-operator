@@ -551,6 +551,12 @@ spec:
                         rule: duration(self.duration) > duration('0s')
                     maxItems: 16
                     type: array
+                  migrationDelay:
+                    description: |-
+                      MigrationDelay is how long after the last node came to a new Talos minor the config is kept
+                      in the form of the one before. A node can go back to its previous system as long as it does.
+                      Defaults to 24h; 0s waits for nothing (docs/scope.md §15.3).
+                    type: string
                   soak:
                     description: |-
                       Soak is how long a node must stay healthy under a new config before it is confirmed and the
@@ -599,15 +605,42 @@ spec:
               versions:
                 description: Versions are the desired Talos and Kubernetes versions.
                 properties:
+                  acknowledged:
+                    description: |-
+                      Acknowledged lists what somebody looked at before an upgrade to a new minor, by the names
+                      status.readiness has for it, such as talos-1.15/ipvs. It is what the release notes ask of a
+                      cluster and the operator cannot tell by itself, and an upgrade waits until all of it is
+                      listed (docs/scope.md §15.3).
+                    items:
+                      maxLength: 128
+                      pattern: ^(talos|kubernetes)-\d+\.\d+/[a-z0-9][a-z0-9.-]*$
+                      type: string
+                    maxItems: 256
+                    type: array
+                    x-kubernetes-list-type: set
+                  channel:
+                    description: |-
+                      Channel says which releases of Talos may be asked for, and are offered: Stable, final
+                      releases only, which is what an empty channel means, or Candidate, release candidates too. Kubernetes has no channel: only its
+                      final releases are supported.
+                    enum:
+                    - Stable
+                    - Candidate
+                    type: string
                   kubernetes:
                     description: Kubernetes version, e.g. 1.37.1.
                     pattern: ^\d+\.\d+\.\d+$
                     type: string
                   talos:
-                    description: Talos version, e.g. v1.14.2.
-                    pattern: ^v\d+\.\d+\.\d+$
+                    description: Talos version, e.g. v1.14.2. A release candidate,
+                      e.g. v1.15.0-rc.0, needs channel Candidate.
+                    pattern: ^v\d+\.\d+\.\d+(-rc\.\d+)?$
                     type: string
                 type: object
+                x-kubernetes-validations:
+                - message: 'a release candidate of Talos needs channel: Candidate'
+                  rule: '!has(self.talos) || !self.talos.contains(''-'') || (has(self.channel)
+                    && self.channel == ''Candidate'')'
             type: object
             x-kubernetes-validations:
             - message: clusterName is immutable once set
@@ -1238,6 +1271,228 @@ spec:
                 - Managed
                 - Degraded
                 type: string
+              readiness:
+                description: |-
+                  Readiness is what stands before the next minor of Talos and of Kubernetes, and what is to be
+                  changed after the last.
+                properties:
+                  kubernetes:
+                    description: |-
+                      Kubernetes is what stands before the next Kubernetes minor. Empty when the cluster's Talos
+                      runs none that is newer.
+                    properties:
+                      acknowledge:
+                        description: |-
+                          Acknowledge is for a human to look at. The upgrade waits until spec.versions.acknowledged
+                          lists each.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
+                      findings:
+                        description: Findings has to be changed before the upgrade,
+                          which is refused until it is.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
+                      minor:
+                        description: Minor is the minor it is about, e.g. v1.15 of
+                          Talos or 1.38 of Kubernetes.
+                        type: string
+                      state:
+                        description: |-
+                          State sums up the rest: ActionRequired while there are findings, Unknown while something was
+                          not read, AcknowledgementRequired while only acknowledgements are missing, else Ready.
+                        type: string
+                      unread:
+                        description: Unread could not be told, which refuses the upgrade
+                          as well.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
+                    required:
+                    - minor
+                    - state
+                    type: object
+                  migrations:
+                    description: Migrations are the changes that the Talos the cluster
+                      runs asks for, and that were not made.
+                    items:
+                      description: Migration is a change to make after an upgrade.
+                      properties:
+                        id:
+                          description: ID names it, e.g. talos-1.15/version-contract.
+                          type: string
+                        message:
+                          description: Message says what to change.
+                          type: string
+                        notBefore:
+                          description: |-
+                            NotBefore is when it may be rolled out at the earliest (spec.rollout.migrationDelay); empty
+                            when that is now.
+                          format: date-time
+                          type: string
+                      required:
+                      - id
+                      - message
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - id
+                    x-kubernetes-list-type: map
+                  talos:
+                    description: |-
+                      Talos is what stands before the next Talos minor this operator supports. Empty when the
+                      cluster runs the newest, or its versions were not read.
+                    properties:
+                      acknowledge:
+                        description: |-
+                          Acknowledge is for a human to look at. The upgrade waits until spec.versions.acknowledged
+                          lists each.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
+                      findings:
+                        description: Findings has to be changed before the upgrade,
+                          which is refused until it is.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
+                      minor:
+                        description: Minor is the minor it is about, e.g. v1.15 of
+                          Talos or 1.38 of Kubernetes.
+                        type: string
+                      state:
+                        description: |-
+                          State sums up the rest: ActionRequired while there are findings, Unknown while something was
+                          not read, AcknowledgementRequired while only acknowledgements are missing, else Ready.
+                        type: string
+                      unread:
+                        description: Unread could not be told, which refuses the upgrade
+                          as well.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
+                    required:
+                    - minor
+                    - state
+                    type: object
+                  talosMinor:
+                    description: |-
+                      TalosMinor is the oldest Talos minor among the nodes, e.g. v1.15, and TalosMinorSince when the
+                      last node came to it. That is empty when the operator did not see it happen.
+                    type: string
+                  talosMinorSince:
+                    format: date-time
+                    type: string
+                type: object
               versions:
                 description: Versions is what the cluster runs, what exists, and the
                   way to what the spec asks for.

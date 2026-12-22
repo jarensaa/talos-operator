@@ -195,12 +195,13 @@ func TestMachineryReadsWhatFirmwareTrusts(t *testing.T) {
 
 		state := runtime.NewSecurityStateSpec(runtime.NamespaceName)
 		state.TypedSpec().SecureBoot = true
+		state.TypedSpec().SELinuxState = runtime.SELinuxStateEnforcing
 		create(t, api, state)
 
 		r := reader(c)
 
-		if enforced, err := r.SecureBoot(ctx, apiNode); err != nil || !enforced {
-			t.Fatalf("Secure Boot: got %t, %v", enforced, err)
+		if got, err := r.Security(ctx, apiNode); err != nil || got != (Security{SecureBoot: true, SELinuxEnforcing: true}) {
+			t.Fatalf("security: got %+v, %v", got, err)
 		}
 
 		db, err := r.SecureBootDB(ctx, apiNode)

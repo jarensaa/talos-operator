@@ -86,6 +86,9 @@ var (
 		clusterLabels, "component", "desired", "running")
 	clusterPlanDesc = desc("cluster_version_plan_steps",
 		"Upgrades between the versions the cluster runs and the ones its spec asks for.", clusterLabels)
+	clusterReleaseDesc = desc("cluster_next_release_info",
+		"Whether the cluster can be upgraded to the next minor of Talos or Kubernetes this operator supports, as "+
+			"status.readiness has it. Always 1, and there only where there is one.", clusterLabels, "component", "minor", "state")
 	clusterEtcdDesc      = desc("cluster_etcd_members", "Members of etcd, as last observed.", clusterLabels, "role")
 	clusterOperationDesc = desc("cluster_operation_in_progress",
 		"Whether an operation holds the cluster: a config rollout or an upgrade, halted or not.", clusterLabels)
@@ -300,6 +303,14 @@ func (c *Collector) clusterMetrics(tc *talosv1alpha1.TalosCluster) []prometheus.
 		gauge(clusterVersionDesc, 1, base.with("kubernetes", desired.Kubernetes, running.Kubernetes)...),
 		gauge(clusterPlanDesc, float64(len(running.Plan)), base...),
 	)
+
+	if ready := st.Readiness; ready != nil {
+		for component, next := range map[string]*talosv1alpha1.ReleaseReadiness{"talos": ready.Talos, "kubernetes": ready.Kubernetes} {
+			if next != nil {
+				out = append(out, gauge(clusterReleaseDesc, 1, base.with(component, next.Minor, string(next.State))...))
+			}
+		}
+	}
 
 	if obs := st.Observed; obs != nil {
 		learners := 0

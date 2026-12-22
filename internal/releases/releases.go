@@ -101,6 +101,9 @@ type Machine struct {
 	// and Unread then says why.
 	Config config.Config
 	Unread string
+	// Partial says what Config leaves out; empty when it is whole. Nothing is certain of a machine
+	// of which something is left out.
+	Partial string
 	// Refused says why the target release's machinery refuses the machine's config; empty when it
 	// does not. The operator is built with that machinery.
 	Refused string
@@ -123,6 +126,8 @@ type Item struct {
 	Message string
 	// Machines are the machines it is about; empty when it is about the cluster.
 	Machines []string
+	// Unsure is set when it could not be told of any machine whether it applies.
+	Unsure bool
 }
 
 func (i Item) String() string {
@@ -219,14 +224,16 @@ func before(records []Record, acknowledged []string, machines []Machine) Preflig
 }
 
 // merge is the one item an entry is acknowledged by, whatever its machines have of it.
-func merge(e Entry, items ...[]Item) Item {
+func merge(e Entry, applies, unknown []Item) Item {
 	out := Item{ID: e.ID, Message: e.Do}
 
-	for _, item := range slices.Concat(items...) {
+	for _, item := range slices.Concat(applies, unknown) {
 		out.Machines = append(out.Machines, item.Machines...)
 	}
 
 	slices.Sort(out.Machines)
+
+	out.Unsure = len(applies) == 0
 
 	return out
 }

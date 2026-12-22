@@ -499,6 +499,14 @@ var _ = Describe("Kubernetes upgrade", func() {
 		}
 
 		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled })
+		h.advance(time.Minute)
+		Expect(h.operation()).To(BeNil())
+		Expect(upToDate().Reason).To(Equal(talosv1alpha1.ReasonAcknowledgementRequired), upToDate().Message)
+		Expect(upToDate().Message).To(ContainSubstring("kubernetes-1.36/volume-metric"))
+
+		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) {
+			tc.Spec.Versions.Acknowledged = []string{"kubernetes-1.36/volume-metric"}
+		})
 		h.settle(h.started)
 		Expect(h.operation().Target).To(Equal("1.36.0"), "the first release of the minor in between")
 
@@ -542,6 +550,9 @@ var _ = Describe("Kubernetes upgrade", func() {
 			})
 		}
 
+		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) {
+			tc.Spec.Versions.Acknowledged = []string{"kubernetes-1.36/volume-metric"}
+		})
 		upgradeKubernetes(kubernetesVersion)
 		h.settle(h.started)
 		Expect(h.operation().Target).To(Equal("1.36.5"), "not the first release of the minor in between, but the newest")

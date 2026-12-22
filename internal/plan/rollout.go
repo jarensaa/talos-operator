@@ -59,6 +59,9 @@ type Settings struct {
 	// ContractProblem says why the configs the spec renders are for a newer Talos than the nodes
 	// run; empty when they are not.
 	ContractProblem string
+	// ContractWait says why configs of the contract the spec pins wait although the nodes run that
+	// Talos; empty when they do not.
+	ContractWait string
 	// Policy is the user's rollout policy as it stands now (docs/scope.md §6.4).
 	Policy Policy
 }
@@ -152,6 +155,7 @@ func PlanRollout(machines []Machine, s Settings, p Pass) Rollout {
 	out.BlockReason, out.BlockMessage = firstBlock(
 		classBlock(pending, classify.Protected, BlockProtected, "protected config would change, which the operator never does"),
 		contractBlock(s.ContractProblem),
+		waitBlock(s.ContractWait),
 		classBlock(pending, classify.BootTime, BlockRequiresReinstall,
 			"the change only takes effect through a reinstall, which is not supported yet"),
 		classBlock(pending, classify.RestartsTogether, BlockRestartsTogether,
@@ -180,6 +184,15 @@ func contractBlock(problem string) block {
 	}
 
 	return block{BlockAwaitingUpgrade, problem + ": raise it once every node is upgraded"}
+}
+
+// waitBlock: the configs are written for the Talos the nodes run, and have run too short.
+func waitBlock(wait string) block {
+	if wait == "" {
+		return block{}
+	}
+
+	return block{BlockMigrationDelayed, wait}
 }
 
 // classBlock: a change of a class that a rollout does not apply. why says what keeps it back.

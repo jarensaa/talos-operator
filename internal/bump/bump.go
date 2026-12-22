@@ -62,6 +62,9 @@ type Outcome struct {
 	Object, File string
 	// Step is the bump that was written, or that a dry run would write. Nil when there is none.
 	Step *plan.VersionStep
+	// Acknowledge names what the release asks for and a human has to look at. The upgrade waits
+	// until spec.versions.acknowledged lists each, which is theirs to write.
+	Acknowledge []validate.Finding
 	// Held says what was not taken although nothing is wrong: a release this operator does not
 	// upgrade to, or one whose turn has not come.
 	Held []string
@@ -223,7 +226,7 @@ func (r *run) cluster(file string, content []byte, index int) (Outcome, error) {
 			continue
 		}
 
-		refused, err := r.check(file, edited)
+		refused, asked, err := r.check(file, edited)
 		if err != nil {
 			return out, err
 		}
@@ -237,7 +240,7 @@ func (r *run) cluster(file string, content []byte, index int) (Outcome, error) {
 		}
 
 		r.edited[file] = edited
-		out.Step = &step
+		out.Step, out.Acknowledge = &step, asked
 
 		break
 	}
@@ -246,8 +249,9 @@ func (r *run) cluster(file string, content []byte, index int) (Outcome, error) {
 }
 
 // check runs the validate check on the manifests with one file as it would be written, against
-// the manifests as they are, and returns what it finds wrong.
-func (r *run) check(file string, content []byte) ([]string, error) {
+// the manifests as they are, and returns what it finds wrong, and what somebody has to
+// acknowledge, which is not wrong with what was written.
+func (r *run) check(file string, content []byte) ([]string, []validate.Finding, error) {
 	edited := map[string][]byte{file: content}
 	for name, other := range r.edited {
 		if name != file {
@@ -259,18 +263,25 @@ func (r *run) check(file string, content []byte) ([]string, error) {
 		Paths: r.opts.Paths, Base: r.opts.Paths, Edited: edited, Source: r.opts.Source, Now: r.opts.Now,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%s as it would be written: %w", file, err)
+		return nil, nil, fmt.Errorf("%s as it would be written: %w", file, err)
 	}
 
-	var problems []string
+	var (
+		problems []string
+		asked    []validate.Finding
+	)
 
 	for _, f := range found {
-		if !f.Skipped {
+		switch {
+		case f.Skipped:
+		case f.Acknowledge != "":
+			asked = append(asked, f)
+		default:
 			problems = append(problems, f.String())
 		}
 	}
 
-	return problems, nil
+	return problems, asked, nil
 }
 
 // nextTalos is the Talos release a cluster is bumped to: the newest of the minor its file names,
@@ -284,7 +295,8 @@ func (r *run) nextTalos(tc *talosv1alpha1.TalosCluster) (to, held, problem strin
 		return "", "it names no Image Factory (configGeneration.installer.factoryURL), so which Talos releases exist was not asked", ""
 	}
 
-	tags, err := r.opts.Source.TalosVersions(r.ctx, gen.Installer.FactoryURL)
+	tags, err := r.opts.Source.TalosVersions(r.ctx, gen.Installer.FactoryURL,
+		tc.Spec.Versions.Channel == talosv1alpha1.ChannelCandidate)
 	if err != nil {
 		return "", "", fmt.Sprintf("which Talos releases exist could not be asked: %v", err)
 	}

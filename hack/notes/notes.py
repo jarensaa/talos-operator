@@ -15,6 +15,7 @@ It only reads what is public, over HTTPS.
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import pathlib
@@ -120,13 +121,20 @@ def check():
         have[product].append(int(minor.split(".")[1]))
 
     tags = newest_talos()
-    for minor in sorted(m for m in tags if m >= min(have["talos"])):
-        unreviewed = update("talos", f"1.{minor}", tags[minor], talos(tags[minor]) or [], False)
+    talos_minors = sorted(m for m in tags if m >= min(have["talos"]))
+    kubernetes_minors = range(min(have["kubernetes"]), max(have["kubernetes"]) + 2)
+
+    # All at once: a changelog of Kubernetes is megabytes long, and a dozen in turn take a minute.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        of_talos = pool.map(lambda minor: talos(tags[minor]), talos_minors)
+        of_kubernetes = pool.map(lambda minor: kubernetes(f"1.{minor}"), kubernetes_minors)
+
+    for minor, sections in zip(talos_minors, of_talos):
+        unreviewed = update("talos", f"1.{minor}", tags[minor], sections or [], False)
         if unreviewed:
             todo.append((f"Talos 1.{minor}, from the notes of {tags[minor]}", unreviewed))
 
-    for minor in range(min(have["kubernetes"]), max(have["kubernetes"]) + 2):
-        sections = kubernetes(f"1.{minor}")
+    for minor, sections in zip(kubernetes_minors, of_kubernetes):
         if sections is None:
             continue
         unreviewed = update("kubernetes", f"1.{minor}", f"1.{minor}.0", sections, False)

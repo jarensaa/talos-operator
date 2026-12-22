@@ -44,6 +44,8 @@ the newest release of the next minor. Talos goes before Kubernetes wherever it c
 release that does not run the Kubernetes version the file names waits for Kubernetes, and the
 other way round. Only a release this operator upgrades to is taken, and only one that passes
 what "manager validate" checks. Nothing but the version is changed in the file.
+What the release asks of a cluster and only a human can tell is printed, and not written: the
+operator starts the upgrade once spec.versions.acknowledged lists it.
 
 It asks the Image Factory the TalosCluster names, the Kubernetes release site and the registries
 of the images which releases exist. It needs no cluster and no secret.
@@ -142,6 +144,10 @@ func bumpRun(ctx context.Context, opts bump.Options, stdout, stderr io.Writer) i
 			fmt.Fprintf(stdout, "%s: %s: %s\n", outcome.File, outcome.Object, outcome.Step) //nolint:errcheck // to a terminal
 
 			written = true
+
+			for _, f := range outcome.Acknowledge {
+				fmt.Fprintf(stderr, "to acknowledge: %s\n", f) //nolint:errcheck // to a terminal
+			}
 
 			if opts.DryRun {
 				fmt.Fprintf(stderr, "%s: a dry run, so it was not written\n", outcome.Object) //nolint:errcheck // to a terminal

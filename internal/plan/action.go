@@ -38,6 +38,8 @@ const (
 	DefaultStepTimeout = 10 * time.Minute
 	// DefaultDrainTimeout bounds the eviction of a node's pods.
 	DefaultDrainTimeout = 10 * time.Minute
+	// DefaultMigrationDelay is how long a config stays in the form of the Talos minor before.
+	DefaultMigrationDelay = 24 * time.Hour
 	// minVerifyWindow is the least time a try must leave for verification besides the soak.
 	minVerifyWindow = 2 * time.Minute
 )
@@ -53,6 +55,9 @@ type Timing struct {
 	StepTimeout time.Duration
 	// DrainTimeout bounds the eviction of a node's pods before an upgrade reboots it.
 	DrainTimeout time.Duration
+	// MigrationDelay is how long after an upgrade to a new Talos minor the config keeps the form
+	// of the one before.
+	MigrationDelay time.Duration
 }
 
 // TimingOf reads spec.rollout. A duration that is not set takes its default; one set to zero is
@@ -60,6 +65,7 @@ type Timing struct {
 func TimingOf(ro talosv1alpha1.Rollout) Timing {
 	t := Timing{
 		TryTimeout: DefaultTryTimeout, Soak: DefaultSoak, StepTimeout: DefaultStepTimeout, DrainTimeout: DefaultDrainTimeout,
+		MigrationDelay: DefaultMigrationDelay,
 	}
 
 	if ro.TryTimeout != nil {
@@ -78,6 +84,10 @@ func TimingOf(ro talosv1alpha1.Rollout) Timing {
 		t.DrainTimeout = ro.DrainTimeout.Duration
 	}
 
+	if ro.MigrationDelay != nil {
+		t.MigrationDelay = ro.MigrationDelay.Duration
+	}
+
 	return t
 }
 
@@ -85,6 +95,10 @@ func TimingOf(ro talosv1alpha1.Rollout) Timing {
 func (t Timing) Validate() error {
 	if t.Soak < 0 || t.StepTimeout <= 0 || t.DrainTimeout <= 0 {
 		return errors.New("soak must not be negative, and stepTimeout and drainTimeout must be positive")
+	}
+
+	if t.MigrationDelay < 0 {
+		return errors.New("migrationDelay must not be negative")
 	}
 
 	if t.TryTimeout < t.Soak+minVerifyWindow {

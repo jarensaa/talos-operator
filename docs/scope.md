@@ -204,6 +204,8 @@ spec:
   versions:
     talos: v1.14.0
     kubernetes: 1.37.0
+    channel: Stable                # Stable | Candidate: whether release candidates of Talos are for this cluster (§15.8)
+    acknowledged: []               # what a release asks for and only a human can tell, by name: talos-1.15/ipvs (§15.3)
   configGeneration:
     versionContract: v1.14           # pinned explicitly; bump = deliberate, previewed change
     installer:
@@ -230,6 +232,7 @@ spec:
     soak: 2m                          # how long a node must stay healthy before its config is confirmed
     stepTimeout: 10m                  # every other wait of a node step; a timeout is a failure
     drainTimeout: 10m                 # how long an upgrade waits for a node's pods to be evicted (§7.3)
+    migrationDelay: 24h               # how long after a Talos minor its config contract is not rolled out (§15.3)
     maintenanceWindows:               # when an operation may start, and begin another node (§6.4); none = any time
       - { schedule: "0 2 * * 6", duration: 3h, timeZone: Europe/Oslo }
     gates:                            # must be true before a node is touched and while a changed node is verified
@@ -253,7 +256,7 @@ spec:
 
 status:
   phase: Adopting | Adopted | Managed | Degraded   # only moves forward (§12.14)
-  conditions:                         # ResourcesDerived, ConfigProven, ConfigHandover, ConfigInSync, TalosUpToDate, KubernetesUpToDate, VersionsReachable, Healthy, RolloutBlocked, EtcdMaintained, ...
+  conditions:                         # ResourcesDerived, ConfigProven, ConfigHandover, ConfigInSync, TalosUpToDate, KubernetesUpToDate, VersionsReachable, MigrationsPending, Healthy, RolloutBlocked, EtcdMaintained, ...
   observed:
     talosVersions: { v1.14.0: 3 }
     kubernetesVersion: 1.37.0
@@ -299,6 +302,16 @@ status:
     kubernetes: 1.36.5
     plan: [ { kind: Talos, from: v1.14.1, to: v1.14.2 }, { kind: Kubernetes, from: 1.36.5, to: 1.37.1 } ]
     available: { talos: [v1.14.2], kubernetes: [1.36.5, 1.37.1], problem: "" }
+  readiness:                          # what the next minors ask for, and what the last one left to do (§15.3)
+    talosMinor: v1.14                 # the lowest any node runs, and since when, if the operator saw it begin
+    talosMinorSince: …
+    talos:                            # kubernetes: the same, while the Talos that runs supports it
+      minor: v1.15
+      state: AcknowledgementRequired  # Ready | AcknowledgementRequired | Unknown | ActionRequired
+      findings: []                    # what stands in the way: id, message, machines
+      unread: []                      # what could not be looked at
+      acknowledge: [ { id: talos-1.15/ipvs, message: … } ]
+    migrations: [ { id: talos-1.14/version-contract, message: …, notBefore: … } ]
   certificates:                       # from when until when each is valid (§14.6): the operator's client
     - { name: operator, issuedAt: …, expiresAt: … }   # certificate, and the authorities os, kubernetes,
                                       #   kubernetes-aggregator and etcd
@@ -814,7 +827,7 @@ The user creates a `TalosMachine` with `poolRef`, `address` and `identity.system
 **Whether it can be added** is the machine's own controller's to say, in the condition `Provisionable`:
 - it waits in maintenance mode at the address (`MachineStatus.stage == maintenance`);
 - the UUID it reports is the pinned one. If not, the phase is `AwaitingIdentity` and the machine is sent nothing: the config carries every secret of the cluster;
-- the config rendered for it fits it. Its install disk selector must match exactly one of the machine's disks, by Talos's own matching (`blockhelpers.MatchDisks`): Talos installs to the first match without a word. Every physical link the config configures by name must exist.
+- the config rendered for it fits it. Its install disk selector must match exactly one of the machine's disks, by Talos's own matching (`blockhelpers.MatchDisks`): Talos installs to the first match without a word. Every physical link the config configures by name must exist. And the Talos the machine booted must know the version contract: that Talos reads the config before it installs the one the config names. A spare machine has to be booted from an image of the contract's minor or newer.
 
 **The operation** (`AddMachine`) takes the lock like every other, and adds one machine at a time, workers before control planes. It only starts while:
 - the cluster is at rest: `ConfigInSync`, `TalosUpToDate` and `KubernetesUpToDate` say there is nothing to roll out. A machine joins on what its spec renders, and that must be what its peers run. A rollout or upgrade that is due goes first;
@@ -1093,10 +1106,10 @@ It is postponed on purpose (decided 2026-10-10). While no cluster depends on the
 
 ### Proposed: following releases
 
-Designed in §15; proposed (§12.31), and M12 is being built. In this order, because every later release needs the first:
+Designed in §15; proposed (§12.31), and being built. In this order, because every later release needs the first:
 
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built and tested against fakes; the e2e on three control planes is what is left.** `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
-- **M13 Release records** (§15.2, §15.3). Records for 1.13 and 1.14, the test that holds the supported range to them, preflight, acknowledgements, outstanding migrations in status. **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
+- **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
 - **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. The changes to a repository are made by hand. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
 - **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top; until then `bump` still gets the layouts of §15.5 wrong. **Shown when:** every layout of §15.5 is edited in the right place or refused.
 - **M16 The proposer** (§16). Readiness in status, the `TalosProposer`, its Deployment, GitHub. **Shown when:** on QEMU with Flux, a cluster goes from its adoption through a Talos and a Kubernetes upgrade to a raised contract by merging what is proposed and nothing else, and an owner has done a release with it on GitHub.
@@ -1126,7 +1139,7 @@ What the earlier plan kept under "M9, later" and is no longer planned (§12.26):
 
 1. The real cluster, when its owner decides the API has settled enough to depend on.
 
-R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 is built and not yet shown on three control planes; M13 to M16 are proposed and not started; what else is left is under "Later" and under "Owned by no milestone".
+R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 and M13 are built, and M12 is not yet shown on three control planes; M14 to M16 are being built; what else is left is under "Later" and under "Owned by no milestone".
 
 ### Testing strategy
 - **Pure unit tests** for planners (invariant tables), render/diff/patch derivation (golden files from real-shaped multi-doc configs with throwaway secrets), and compatibility ordering.
@@ -1321,6 +1334,7 @@ Every series of a cluster carries `namespace` and `taloscluster`, and of a machi
 | `operation_machine_info{type,machine}` | The machine whose turn is in flight, from its `preNode` hooks to its `postNode` hooks (§6.4). There only while a turn is. |
 | `operation_failure_info{type,machine,step,reason,hook}`, `operation_failure_timestamp_seconds` | Where a halted operation waits. There only while it is halted. |
 | `cluster_version_info{component,desired,running}`, `cluster_version_plan_steps` | Versions asked for and run, and the upgrades between them (§7.5). |
+| `cluster_next_release_info{component,minor,state}` | Whether the next minor of Talos or Kubernetes can be taken, as `status.readiness` has it (§15.3). |
 | `cluster_etcd_members{role}`, `machine_etcd_member{role}` | Voters and learners, as last observed; for each control plane, whether it is one. |
 | `machine_info{pool,role,node,talos_version,kubelet_version,schematic}`, `machine_phase{phase}`, `machine_condition{…}` | A machine, what its node runs, and its conditions: `NodeObserved` is whether it can be read. |
 | `machine_ready`, `machine_hold`, `machine_config_change_info{class}` | Ready when last read; on hold; a config change that is pending, by class. |
@@ -1438,7 +1452,7 @@ Decided 2026-10-09:
 
 ## 15. Following Talos and Kubernetes releases
 
-Status: **proposed** (2026-12-22, §12.31). §15.1 describes what existed before it, and §15.4 what M12 built; the rest is the design M13 to M16 (§10) build, and it can change when they do.
+Status: **being built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: §15.2 and §15.3 (M13), §15.4 (M12), §15.8. The rest is the design M14 to M16 (§10) build, and it can change when they do.
 
 Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
 
@@ -1459,31 +1473,35 @@ A new **major** version of either is refused (`talos.SupportsTalos`, `plan.Kuber
 
 ### 15.2 The release record
 
-One record for every Talos and every Kubernetes minor the operator supports, in Go (`internal/releases`), reviewed like code. It holds, for each section of the upstream release notes, a verdict and a sentence of why:
+One record for every Talos and every Kubernetes minor the operator upgrades to, in Go (`internal/releases/talos.go`, `kubernetes.go`), reviewed like code. It holds, for each section of the upstream release notes, a verdict and a sentence of why:
 
 | Verdict | Means | Example (Talos 1.15) |
 |---|---|---|
 | `NotAffected` | Nothing the operator does or a cluster declares depends on it | New `talosctl` commands |
 | `Handled` | The operator had to change, and did; names the test that shows it | Seventeen new document kinds have a class |
-| `Check` | A cluster may have to change something first, and the operator can tell | Mount paths of `ExtensionServiceConfig` that the new version refuses |
+| `Check` | A cluster may have to change something first, and the operator can tell | kube-proxy in IPVS mode without the kernel module that is no longer loaded |
 | `Acknowledge` | A cluster may have to change something first, and the operator cannot tell | Something reads `/etc/kubernetes` from a pod |
 | `Migrate` | Something is to change after the upgrade, by when, and what does it | `.cluster.etcd` to `EtcdCAConfig` and `EtcdMemberConfig` |
-| `Unreviewed` | Nobody has decided | Every section, when a record is generated |
+| `Unlisted` | Found by reading the code, and in no section of the notes | |
 
-- **A test holds the range to the records.** A supported minor without a record, or with an `Unreviewed` entry, fails the build. That is what turns "raise the constant" into "do the review".
+- **A test holds the range to the records.** `internal/releases/outlines` has the headings of every release's notes with a hash of what is under each. A supported minor without a record, a section no entry names, and an entry whose section is gone fail the build. That is what turns "raise the constant" into "do the review".
+- **`hack/notes/notes.py`** writes the outlines from the notes upstream publishes. `notes.py check` says which sections are new or were changed since they were reviewed, with their text.
+- **What an entry looks at** is Go too: the config a node runs, whether it has Secure Boot on, whether SELinux enforces. It answers yes, no or "not known".
 - **An upgrade over more than one minor** asks for the entries of every minor it passes.
 - **It is not a second compatibility matrix.** §7.5 says the operator keeps no rules of its own beside machinery's and go-kubernetes's, and that stays so for what those know. A record holds only what they do not say. An entry they come to cover is deleted.
 
 ### 15.3 The way through an upgrade
 
-1. **Preflight.** Every `Check` of the records on the way runs against the cluster before any node is touched, where the Secure Boot question is asked today (§7.3). A finding refuses the upgrade of every machine (`Incompatible`). A check that could not be read refuses it as well (`Unverified`). The same is asked at rest for the next minor, so that status says what stands in the way before anybody asks for the version (§16.3). One check is the same for every release and catches a class of its own: every node's rendered config is loaded and validated by the machinery of the target version, which the operator is built with.
-2. **Acknowledgements.** An `Acknowledge` entry has a name, such as `talos-1.15/etc-kubernetes`. The upgrade does not start until `spec.versions.acknowledged` lists it. It is in the spec and not an annotation because the spec is what is reviewed in Git, and because `validate` can then say what is missing before the merge. The operator shows an entry only where it may apply. One that could never apply would teach people to acknowledge without reading.
+1. **Preflight.** Every `Check` of the records on the way runs against the cluster before any node is touched, where the Secure Boot question is asked today (§7.3). A finding refuses the upgrade of every machine (`Incompatible`). A check that could not be read refuses it as well (`Unverified`). The same is asked at rest for the next minor, so that status says what stands in the way before anybody asks for the version (§16.3). One check is the same for every release and catches a class of its own: every node's config is loaded and validated by the newest machinery, which the operator is built with. **Every check is about the config the node runs**, not the one the spec renders: an upgrade changes the system first and the config after it (§7.3), so what the new system starts with is the old config. A repair therefore has to be rolled out before the version is changed, and `validate --base` says so: it asks about the configs of the base.
+2. **Acknowledgements.** An `Acknowledge` entry has a name, such as `talos-1.15/etc-kubernetes`. The upgrade does not start until `spec.versions.acknowledged` lists it. It is in the spec and not an annotation because the spec is what is reviewed in Git, and because `validate` can then say what is missing before the merge. The operator shows an entry only where it may apply. One that could never apply would teach people to acknowledge without reading. Until then the upgrade is held with `AcknowledgementRequired`, and `validate` fails.
 3. **Changes before the upgrade** are ordinary config changes in the old format, rolled out by §6.3 while the cluster still runs the old version.
 4. **The upgrade**, as §7.3 and §7.4 have it.
-5. **Verification.** An entry may add a check to what a node must show during the soak. It uses reads the allowlists already let through; a new one is a decision of its own.
-6. **Changes after the upgrade.** They are due when **every** node runs the new version, and `status` says which are outstanding (`MigrationsPending`). None blocks a patch release. One blocks the upgrade to the minor that removes what it replaces, and names it.
+5. **Verification** is what it was: a node is verified, and the cluster stays healthy for the soak. A check of its own for an entry was not needed for any release so far, and is not built.
+6. **Changes after the upgrade.** They are due when **every** node runs the new version, and status says which are outstanding (`status.readiness.migrations`, `MigrationsPending`). None blocks an upgrade: no release of Talos has removed what a contract replaces yet. The record of the first one that does needs a `Check` for it.
 
-**A migration ends the way back.** A Talos node keeps its previous system in the other boot slot, and both read the same config. The older one does not know the newer one's documents. So the contract is never raised as part of the upgrade, and the operator waits after the last node (default: a day) before it lets a migration start.
+**A migration ends the way back.** A Talos node keeps its previous system in the other boot slot, and both read the same config. The older one does not know the newer one's documents. So the contract is never raised as part of the upgrade, and the operator waits after the last node (`spec.rollout.migrationDelay`, a day unless set) before it rolls the new minor's contract out (`MigrationDelayed`). It knows when the last node came to a minor only where it saw it: a cluster adopted on 1.14 waits for nothing.
+
+**Kubernetes.** What a minor removed of flags and APIs is go-kubernetes's to say (§7.4), and is asked of the next minor at rest too, every six hours: those checks read from every node and list objects, for an upgrade nobody asked for. The record adds what it does not say. The flags in go-kubernetes's list for 1.38 are held to the sources by a test, because the list was made from a beta.
 
 ### 15.4 Raising the contract
 
@@ -1506,7 +1524,7 @@ Two things of the first design were dropped. A raise need not be the only change
 
 **Layers have to be in the form of the contract.** Talos refuses a config that says something in both forms, so a layer that sets, say, `machine.install.disk` is rewritten in the same change. The machine reports what conflicts and nothing is rolled out. Rewriting layers is what `migrate` is for (§15.5).
 
-**A gap in adoption.** Adoption takes the contract from the Talos version the nodes run (§6.2). A cluster whose configs were generated at an older contract than that cannot be adopted: it is refused with an identity that differs, which is not what is wrong. Finding the contract from the config is not built.
+**Adoption** takes the contract from the form of the config, not from the Talos version the nodes run: a cluster that was upgraded has configs of the contract it was made with.
 
 Not yet known: whether Talos restarts etcd or an API server when their config moves without changing.
 
@@ -1573,7 +1591,19 @@ From the notes of v1.15.0-rc.0 (2026-12-09), and from building this repository a
 
 Building against rc.0 needed no change to compile. One test file no longer compiles, and tests that take 1.14 for the newest minor fail. The controller tests and the e2e have not been run against it.
 
+**Since then the review was done**, as the record of 1.15 (`internal/releases/talos.go`), which is what counts. Its verdicts are proposed and the owner's to confirm.
+
 **One from before.** The notes of Talos 1.14 say that etcd may have a partition of its own, and that wiping `EPHEMERAL` then leaves etcd's data. A removal wipes `STATE` and `EPHEMERAL` only (§7.7), so such a control plane may keep the data of the cluster it left. Nothing here had said so. It is what an unread section looks like, and why the record is held by a test.
+
+### 15.8 Release channels
+
+Decided by the owner on 2026-12-22. The operator supports a release while it is a candidate, so that it can be tried and its migrations tested. Most clusters should not follow it there, and must not notice.
+
+`spec.versions.channel` is `Stable` unless set. On it a release candidate does not exist: it is not in `status.versions.available`, `bump` and the proposer do not take it, and a spec or a file that names one is refused. `Candidate` lifts that, for release candidates of Talos and nothing earlier. So while 1.15 is a candidate, a cluster on 1.14 goes on getting the patch releases of 1.14, and is offered 1.15 on the day there is a 1.15.0. Kubernetes has no channel: its candidates are supported by no Talos release.
+
+- What the next minor will ask for is in `status.readiness` on either channel, before there is a release to go to. That is the time to repair something.
+- `v1.15.0` to `v1.15.0-rc.0` is a downgrade, and refused as one.
+- Adoption of a cluster that runs a candidate sets the channel.
 
 ---
 

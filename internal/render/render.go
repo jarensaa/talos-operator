@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	jsonpatch "github.com/evanphx/json-patch"
 	"github.com/siderolabs/talos/pkg/machinery/config"
@@ -172,6 +173,22 @@ func Generate(in Input) (config.Provider, error) {
 
 	return cfg, nil
 }
+
+// Refused says why this operator's machinery, which is that of the newest Talos it supports,
+// refuses the config of an installed machine, or returns "". A node that starts a release that
+// refuses its config does not come up.
+func Refused(cfg config.Provider) string {
+	if _, err := cfg.ValidateAsClient(installedMode{}); err != nil {
+		return strings.Join(strings.Fields(err.Error()), " ")
+	}
+
+	return ""
+}
+
+// installedMode validates the config of a machine whose Talos is installed: how it was is over.
+type installedMode struct{ metalMode }
+
+func (installedMode) RequiresInstall() bool { return false }
 
 // metalMode validates configs for installed bare-metal nodes, the operator's target.
 type metalMode struct{}

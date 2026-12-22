@@ -35,6 +35,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
+	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -64,6 +65,8 @@ type Candidate struct {
 	Stage string
 	// UUID is the hardware UUID the machine reports.
 	UUID string
+	// Version is the Talos release it booted, which is what reads its first config.
+	Version string
 }
 
 // Maintenance is the access to one machine that waits in maintenance mode, at one address, without
@@ -273,7 +276,13 @@ func (m *machineryMaintenance) Probe(ctx context.Context) (Candidate, error) {
 		return Candidate{}, err
 	}
 
-	return Candidate{Stage: machine.Stage, UUID: info.UUID}, nil
+	// The resource and not the version call: the connection reads resources and nothing else.
+	runs, err := cosiGet[*runtime.Version](&m.machineryReader, ctx, m.addr, "Talos version", "version")
+	if err != nil {
+		return Candidate{}, err
+	}
+
+	return Candidate{Stage: machine.Stage, UUID: info.UUID, Version: runs.TypedSpec().Version}, nil
 }
 
 // Fits implements Maintenance.

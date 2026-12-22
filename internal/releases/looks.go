@@ -38,6 +38,10 @@ func inConfig(look func(cfg config.Config, m Machine) Answer) func(Machine) Answ
 			return Answer{Unknown: true, Detail: "its config was not read: " + m.Unread}
 		}
 
+		if m.Partial != "" {
+			return Answer{Unknown: true, Detail: m.Partial}
+		}
+
 		return look(m.Config, m)
 	}
 }

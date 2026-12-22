@@ -183,7 +183,10 @@ kubectl -n talos-operator describe taloscluster my-cluster   # TalosUpToDate car
 - a jump Talos doesn't allow in one step;
 - a Kubernetes version the new Talos release doesn't run. Upgrade Kubernetes first then;
 - an installer Image Factory doesn't build: a release or a schematic it doesn't have, or an extension the schematic names that the release lacks;
-- a machine with Secure Boot on that would not boot the new system. See below.
+- a machine with Secure Boot on that would not boot the new system. See below;
+- something in a node's config that the new release handles differently and that has to be changed first. The message names it, such as `talos-1.15/ipvs-kube-proxy`, with what to do. Change it while the cluster still runs the old version: that rolls out although the upgrade is refused.
+
+A new minor may also ask for something only you can know, such as whether anything in the cluster still needs what it removed. The upgrade is then held with reason `AcknowledgementRequired` until you say that you looked. [What the next release asks for](#what-the-next-release-asks-for) has the details.
 
 ### Secure Boot
 
@@ -289,6 +292,8 @@ With one control plane, the Kubernetes API is down while its API server restarts
 
 If one of those checks cannot be run, the upgrade waits (`AwaitingStatus`) and says which.
 
+As with Talos, a minor may ask for something only you can know, and is held with `AcknowledgementRequired` until you say that you looked.
+
 A removed flag is usually in your own config. Take it out of the pool's or machine's config: that change rolls out although the upgrade is refused, and the upgrade starts once the last node is rid of the flag.
 
 ### When a component doesn't come up
@@ -327,6 +332,56 @@ status:
 
 `available` is information. Nothing is upgraded because a release is listed: the version a cluster runs is the one its spec names. Talos lists the newest release of each minor this operator supports; a newer minor needs a newer operator first.
 
+### What the next release asks for
+
+`status.readiness` says what stands between the cluster and the next minor of Talos and of Kubernetes, before you ask for it:
+
+```yaml
+status:
+  readiness:
+    talos:
+      minor: v1.15
+      state: ActionRequired
+      findings:
+        - id: talos-1.15/ipvs-kube-proxy
+          message: …what is wrong and what to do…
+          machines: [cp-1]
+      acknowledge:
+        - id: talos-1.15/image-gc
+          message: …what to make sure of…
+    migrations: []
+```
+
+| State | |
+|---|---|
+| `ActionRequired` | `findings` lists what has to be changed first. The upgrade is refused until it is. |
+| `Unknown` | Something could not be looked at, such as a node that does not answer. |
+| `AcknowledgementRequired` | Nothing is wrong. `acknowledge` lists what the operator cannot tell and you have to look at. |
+| `Ready` | Nothing stands in the way. |
+
+When you have looked at an entry of `acknowledge`, add its name to the spec, with the version or before it:
+
+```yaml
+spec:
+  versions:
+    talos: v1.15.0
+    acknowledged: [talos-1.15/image-gc, talos-1.15/ipvs]
+```
+
+The names may stay there after the upgrade. `migrations` lists what to change after an upgrade, and the `MigrationsPending` condition says the same; the version contract is usually all there is ([Raising the version contract](#raising-the-version-contract)).
+
+### Release candidates
+
+A cluster is not offered a release candidate of Talos, and a spec that names one is refused, unless it says that it wants them:
+
+```yaml
+spec:
+  versions:
+    channel: Candidate   # Stable, unless set
+```
+
+Leave it out for any cluster you depend on: it goes on getting the patch releases of its minor until the next one is out.
+
 ### What the operator asks, and whom
 
 Out of the box the operator talks to nothing but the cluster it manages, with one exception: before a Talos upgrade of a machine with Secure Boot on, it asks the Image Factory your installer names for its signing certificate ([Secure Boot](#secure-boot)). `status.versions` has no `available`. With `versionSources.enabled: true` in the chart's values it asks services outside the cluster what exists, a few times a day and never during an upgrade:
@@ -357,6 +412,7 @@ It reads the TalosCluster, TalosMachinePool, TalosMachine and TalosMachineConfig
 - the Talos and Kubernetes versions go together and are ones this operator upgrades to;
 - with `--base`, the manifests as they were before the change, the step is one that can be taken: no downgrade, no jump Talos does not make;
 - the installer exists, for the cluster and for every pool with a schematic of its own, extensions included, and so do the Kubernetes images;
+- with `--base`, what the new release asks for is done: what has to be changed first is changed in the base, and what has to be acknowledged is in `versions.acknowledged`;
 - maintenance windows and gate expressions can be understood;
 - every machine's config renders, with secrets made up for the purpose. The config sources that come from a Secret, which the check does not have, are left out: the machine is rendered without them and named, and the rest of its config is checked all the same;
 - no document has a field the API does not know, which the API server would drop without a word.
@@ -386,6 +442,7 @@ One run takes one step for a cluster, so that one commit is one upgrade:
 - Talos goes before Kubernetes wherever it can. A Talos release that does not run the Kubernetes version in the file waits, and Kubernetes takes the step; a Kubernetes release that the file's Talos does not run waits the other way round.
 - Only a version this operator upgrades to is written. A Talos minor newer than the operator was built for is named, with the reason, and not taken: upgrade the operator first.
 - What it would write is put through the check above before it is written. A Talos release that Image Factory does not build for your schematic, because an extension is not out for it yet, is not written, and neither is a Kubernetes release whose kubelet image is not published.
+- What the new release asks you to acknowledge is printed and not written. The check fails on the change until you add it.
 - Nothing but the version changes in the file. Comments, order and quotes stay as you wrote them. A version behind a YAML alias is left for you.
 
 | Flag | |
@@ -415,7 +472,7 @@ Use the image of the operator release the cluster runs: which versions go togeth
 
 ## Raising the version contract
 
-`configGeneration.versionContract` is the Talos minor whose config format your nodes' configs are written in. Upgrading Talos does not change it, and Talos keeps reading older formats for a while, so there is no hurry. Raise it once every node runs the new minor and has done so for some days: a node cannot go back to its previous Talos with a config that one does not know.
+`configGeneration.versionContract` is the Talos minor whose config format your nodes' configs are written in. Upgrading Talos does not change it, and Talos keeps reading older formats for a while, so there is no hurry. Raise it once every node runs the new minor and has done so for some days: a node cannot go back to its previous Talos with a config that one does not know. The operator does not roll it out before a day has passed (`MigrationDelayed`); `rollout.migrationDelay` changes that.
 
 From `v1.13` to `v1.14`:
 
@@ -738,6 +795,7 @@ max by (taloscluster) (talos_operator_cluster_operation_halted)
 | `operation_failure_info`, `operation_failure_timestamp_seconds` | Where a halted operation waits: the machine, the step, the reason. |
 | `cluster_version_info`, `cluster_version_plan_steps` | The versions asked for and run, and how many upgrades lie between them. |
 | `cluster_etcd_members`, `machine_etcd_member` | Voters and learners; for each control plane, whether it is one. |
+| `cluster_next_release_info` | Whether the next minor of Talos or Kubernetes can be taken: the state in `status.readiness`. |
 | `machine_info`, `machine_phase`, `machine_condition` | Each machine, what its node runs, and its conditions. |
 | `machine_ready`, `machine_hold`, `machine_config_change_info` | Whether a node was ready when last read; whether it is on hold; a config change that is pending. |
 | `machine_service_healthy`, `machine_diagnostic_info`, `machine_time_synced` | For a node that answers: each Talos service, each warning Talos raises, the clock. |
