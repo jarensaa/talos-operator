@@ -102,6 +102,58 @@ func TestRaisingTheContractIsNotAChangeOfIdentity(t *testing.T) {
 	}
 }
 
+// From 1.14 to 1.15 only etcd's configuration moves, and what the new contract brings along
+// besides is either what Talos does without being told, or safe on a running node.
+func TestRaisingTheContractTo115(t *testing.T) {
+	bundle, other := talostest.Bundle(t), newBundle(t)
+	with := func(in *render.Input) { in.Bundle = bundle }
+
+	for _, role := range roles {
+		t.Run(role.String(), func(t *testing.T) {
+			live := contracted(t, config.TalosVersion1_14, role, with)
+			raised := contracted(t, config.TalosVersion1_15, role, with)
+
+			want := classify.Connectivity // KubePrism asks an API server whether it is ready
+			if class, reasons := classified(t, live, raised); class != want {
+				t.Fatalf("raised: got %q (%s), want %q", class, reasons, want)
+			}
+
+			if class, reasons := classified(t, raised, live); class != want {
+				t.Fatalf("lowered: got %q (%s), want %q", class, reasons, want)
+			}
+
+			more := contracted(t, config.TalosVersion1_15, role, with,
+				"apiVersion: v1alpha1\nkind: WorkloadResourceConfig\nreserved:\n  memory: 2GiB\n")
+			if class, reasons := classified(t, live, more); class != classify.Unknown || !strings.Contains(reasons, "WorkloadResourceConfig") {
+				t.Fatalf("another reservation: got %q (%s)", class, reasons)
+			}
+
+			limited := contracted(t, config.TalosVersion1_15, role, with,
+				"apiVersion: v1alpha1\nkind: WorkloadResourceConfig\nkubepods:\n  memory:\n    limit: 50%\n")
+			if class, reasons := classified(t, live, limited); class != classify.Unknown || !strings.Contains(reasons, "WorkloadResourceConfig") {
+				t.Fatalf("a limit: got %q (%s)", class, reasons)
+			}
+		})
+	}
+
+	live := contracted(t, config.TalosVersion1_14, machine.TypeControlPlane, with)
+	accepted := "apiVersion: v1alpha1\nkind: EtcdCAConfig\nacceptedCAs:\n  - |\n    " +
+		strings.ReplaceAll(strings.TrimSpace(string(other.Certs.Etcd.Crt)), "\n", "\n    ") + "\n"
+
+	for name, desired := range map[string]*render.Config{
+		"another etcd CA": contracted(t, config.TalosVersion1_15, machine.TypeControlPlane, func(in *render.Input) {
+			mixed, certs := *bundle, *bundle.Certs
+			certs.Etcd, mixed.Certs = other.Certs.Etcd, &certs
+			in.Bundle = &mixed
+		}),
+		"another accepted etcd CA": contracted(t, config.TalosVersion1_15, machine.TypeControlPlane, with, accepted),
+	} {
+		if class, reasons := classified(t, live, desired); class != classify.Protected || !strings.Contains(reasons, "EtcdCAConfig") {
+			t.Fatalf("%s: got %q (%s)", name, class, reasons)
+		}
+	}
+}
+
 // One value that is not the same is a change of identity, however it is written.
 func TestAValueThatChangesWhileItMovesIsProtected(t *testing.T) {
 	bundle, other := talostest.Bundle(t), newBundle(t)

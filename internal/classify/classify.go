@@ -114,6 +114,9 @@ const (
 
 	kubeletKind  = "KubeletConfig"
 	kubeNodeKind = "KubeNodeConfig"
+
+	workloadResourceKind = "WorkloadResourceConfig"
+	kernelModuleKind     = "KernelModuleConfig"
 )
 
 // The services Talos restarts for a config change that the classifier tells apart: the container
@@ -129,6 +132,7 @@ var kindClasses = map[string]Class{
 	"KubeClusterConfig": Protected, "KubeNetworkConfig": Protected, "KubeAPIServerCAConfig": Protected,
 	"KubeAggregatorCAConfig": Protected, "KubeServiceAccountConfig": Protected, "IssuerServiceAccountConfig": Protected,
 	"AcceptedServiceAccountConfig": Protected, "KubeEtcdEncryptionConfig": Protected, "DiscoveryIdentityConfig": Protected,
+	"EtcdCAConfig": Protected,
 	// A control plane's hostname is its etcd member name.
 	"HostnameConfig": Protected,
 
@@ -138,8 +142,10 @@ var kindClasses = map[string]Class{
 	// unloads one (controllers/runtime/kernel_module_spec.go:74 in Talos v1.14), takes a PCI device
 	// from its driver for another (controllers/hardware/pci_driver_rebind.go:151-160), and puts the
 	// container plane in its own namespace or out of it only when it starts (sandboxd/enabled.go:42-55).
-	// machine.kernel, kernel modules included, is BootTime too.
-	"KernelModuleConfig": BootTime, "PCIDriverRebindConfig": BootTime, "SecurityProfileConfig": BootTime,
+	// machine.kernel, kernel modules included, is BootTime too. The partition of the CPUs is applied
+	// once, at boot (controllers/runtime/cpu_partition_config.go in Talos v1.15).
+	kernelModuleKind: BootTime, "PCIDriverRebindConfig": BootTime, "SecurityProfileConfig": BootTime,
+	"CPUPartitionConfig": BootTime,
 
 	// Links, addresses, routes, name resolution and the host firewall.
 	"BondConfig": Connectivity, "BridgeConfig": Connectivity, "DHCPv4Config": Connectivity, "DHCPv6Config": Connectivity,
@@ -150,6 +156,9 @@ var kindClasses = map[string]Class{
 	"HCloudVIPConfig": Connectivity, "NetworkDefaultActionConfig": Connectivity, "NetworkRuleConfig": Connectivity,
 	"KubeSpanConfig": Connectivity, "KubeSpanEndpointsConfig": Connectivity, "KubePrismConfig": Connectivity,
 	"HostDNSConfig": Connectivity, "StaticHostConfig": Connectivity, "NodeIPConfig": Connectivity,
+	"MacVLANConfig": Connectivity, "VXLANConfig": Connectivity, "NetworkLinkIngressConfig": Connectivity,
+	// How a worker finds trustd, and a control plane the etcd it joins.
+	"StaticEndpointsConfig": Connectivity,
 	// Members find each other, and the operator finds them, through discovery.
 	"DiscoveryServiceConfig": Connectivity,
 	// How workloads reach the Talos API, this operator's own access by ServiceAccount among them, and
@@ -159,13 +168,23 @@ var kindClasses = map[string]Class{
 	"VolumeConfig": Storage, "UserVolumeConfig": Storage, "RawVolumeConfig": Storage, "ExistingVolumeConfig": Storage,
 	"ExternalVolumeConfig": Storage, "SwapVolumeConfig": Storage, "LVMLogicalVolumeConfig": Storage,
 	"LVMVolumeGroupConfig": Storage, "RAIDArrayConfig": Storage,
+	"StoragePoolConfig": Storage, "ContentLibraryConfig": Storage,
 	// The image cache is a volume of its own (controllers/cri/image_cache_config.go:160-170).
 	"ImageCacheConfig": Storage,
 
 	apiServerKind: ControlPlaneRestart, controllerManagerKind: ControlPlaneRestart,
 	schedulerKind: ControlPlaneRestart, "KubeAdmissionControlConfig": ControlPlaneRestart,
 	"KubeAuditPolicyConfig": ControlPlaneRestart, "KubeAuthenticationConfig": ControlPlaneRestart,
-	"KubeAuthorizerConfig": ControlPlaneRestart,
+	"KubeAuthorizerConfig": ControlPlaneRestart, "KubeAuthenticationWebhookConfig": ControlPlaneRestart,
+	// From 1.15 on Talos restarts etcd when its image, arguments or listen subnets change, and
+	// leaves the order of the nodes to whoever changes them; before, etcd kept what it was started
+	// with. The document only exists from 1.15 on.
+	"EtcdMemberConfig": ControlPlaneRestart,
+
+	// A virtual machine is somebody's workload with a state of its own, and a changed one may be
+	// stopped and started; a lowered memory limit kills what is over it, the pods of the control
+	// plane included. Neither is undone by putting the config back.
+	"VirtualMachineConfig": Unknown, "VirtualMachineProfileConfig": Unknown, workloadResourceKind: Unknown,
 
 	kubeNodeKind: LiveSafe, kubeletKind: LiveSafe, "KubeCredentialProviderConfig": LiveSafe,
 	// Talos applies the kube-proxy manifest once, when the cluster is bootstrapped, and never again
@@ -178,6 +197,7 @@ var kindClasses = map[string]Class{
 	"OOMConfig": LiveSafe, "TCPProbeConfig": LiveSafe, "HTTPProbeConfig": LiveSafe,
 	"FilesystemTrimConfig": LiveSafe, "FilesystemScrubConfig": LiveSafe, "TrustedRootsConfig": LiveSafe,
 	"ImageVerificationConfig": LiveSafe,
+	"CPUScalingConfig":        LiveSafe, "DiskSMARTConfig": LiveSafe, "InlineDataVolumeConfig": LiveSafe, "SeccompProfileConfig": LiveSafe,
 	// zswap is kernel parameters, as sysctls are (controllers/block/zswap_config.go:79-104).
 	"ZswapConfig": LiveSafe,
 	// Talos restarts containerd when its config or the base runtime spec changes
@@ -218,6 +238,8 @@ var pathRules = sortRules([]pathRule{
 
 	{"cluster.discovery", Connectivity},
 	{"machine.network", Connectivity}, {"machine.features.hostDNS", Connectivity}, {"machine.features.kubePrism", Connectivity},
+	// A worker that checks for it does not get its certificate renewed by a trustd older than 1.15.
+	{"machine.features.trustdCheckExtKeyUsage", Connectivity},
 
 	{"cluster.apiServer", ControlPlaneRestart}, {"cluster.controllerManager", ControlPlaneRestart},
 	{"cluster.scheduler", ControlPlaneRestart}, {"cluster.etcd", ControlPlaneRestart},
@@ -347,7 +369,7 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 		if inLive && inDesired {
 			note(whole, string(k))
 		} else {
-			note(moved.document(k, whole))
+			note(moved.document(k, moved.whole(k, b, whole)))
 		}
 	}
 
@@ -387,6 +409,8 @@ func noteRestarts(restarted map[string][]string, byClass map[Class][]string) {
 var restartKinds = map[string]string{
 	"CRICustomizationConfig": restartsCRI, "CRIBaseRuntimeSpecConfig": restartsCRI, "RegistryAuthConfig": restartsCRI,
 	kubeletKind: restartsKubelet, "KubeCredentialProviderConfig": restartsKubelet,
+	// What is reserved for the host is the kubelet's systemReserved (Talos v1.15).
+	workloadResourceKind: restartsKubelet,
 }
 
 // kubeNodeRestarts are the fields of KubeNodeConfig the kubelet's spec is made of: how the node

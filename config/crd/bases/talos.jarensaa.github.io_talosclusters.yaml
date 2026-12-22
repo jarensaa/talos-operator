@@ -304,8 +304,8 @@ spec:
                       localhost, and with this they listen on every interface. It is a config change, rolled out
                       like any other, and a layer of the spec that sets the same argument wins over it.
 
-                      etcd's metrics are not part of it: etcd takes a changed argument only when it is
-                      restarted, which a rollout does not do (docs/scope.md §14.2).
+                      etcd's metrics are not part of it: before Talos 1.15, etcd takes a changed argument only
+                      when its node reboots (docs/scope.md §14.2).
                     enum:
                     - Disabled
                     - Enabled

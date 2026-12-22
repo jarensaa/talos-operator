@@ -241,7 +241,7 @@ func TestProblems(t *testing.T) {
 			"the image ghcr.io/siderolabs/kubelet:v1.37.9 does not exist"},
 		// Not knowing is not passing.
 		{"upstream cannot be asked", valid(), nil, down, "could not be checked: no route to host"},
-		{"a Talos this operator does not support", with(func(r *repository) { r.talos = "v1.15.0" }), nil, upstream(),
+		{"a Talos this operator does not support", with(func(r *repository) { r.talos = "v1.16.0" }), nil, upstream(),
 			"newer than this operator"},
 		{"a Talos that does not run the Kubernetes named", with(func(r *repository) { r.kubernetes = "1.38.0" }), nil, upstream(),
 			"does not run Kubernetes 1.38.0"},

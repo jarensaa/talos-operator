@@ -65,8 +65,8 @@ func TestControlPlaneMetricsAreSwitchedOnInTheFormTheContractHas(t *testing.T) {
 
 			// etcd takes a changed argument only when it is restarted, which no rollout does: a
 			// config that named one would say something the node does not do.
-			if len(cfg.Cluster().Etcd().ExtraArgs()) != 0 {
-				t.Fatalf("etcd was given arguments: %v", cfg.Cluster().Etcd().ExtraArgs())
+			if len(cfg.EtcdMemberConfig().ExtraArgs()) != 0 {
+				t.Fatalf("etcd was given arguments: %v", cfg.EtcdMemberConfig().ExtraArgs())
 			}
 
 			plain := talostest.Input(t)

@@ -213,7 +213,7 @@ func TestMachineryReadsWhatFirmwareTrusts(t *testing.T) {
 		}
 
 		// Past the Reader, with the raw client: any other file is refused before it is asked for.
-		stream, err := c.MachineClient.Read(client.WithNode(ctx, apiNode.String()), &machineapi.ReadRequest{Path: "/system/state/config.yaml"})
+		stream, err := c.MachineService().Read(client.WithNode(ctx, apiNode.String()), &machineapi.ReadRequest{Path: "/system/state/config.yaml"})
 		if status.Code(err) != codes.PermissionDenied || stream != nil {
 			t.Fatalf("a read of another file must be refused, got %v", err)
 		}

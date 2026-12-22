@@ -293,7 +293,7 @@ func (m *machineryMaintenance) Fits(ctx context.Context, machineConfig []byte) (
 
 		// Talos's own matching, against the machine's own disks (unattended_install.go:222-247 in
 		// Talos v1.14).
-		matched, err := blockhelpers.MatchDisks(ctx, m.client.COSI, &selector)
+		matched, err := blockhelpers.MatchDisks(ctx, m.client.State(), &selector)
 		if err != nil {
 			return nil, fmt.Errorf("match the install disk on %s: %w", m.addr, err)
 		}

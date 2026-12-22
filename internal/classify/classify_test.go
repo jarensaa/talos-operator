@@ -72,6 +72,7 @@ func TestClassify(t *testing.T) {
 		kubelet  = "apiVersion: v1alpha1\nkind: KubeletConfig\nextraArgs:\n  max-pods: \"200\"\n"
 		apiSrv   = "apiVersion: v1alpha1\nkind: KubeAPIServerConfig\nextraArgs:\n  audit-log-maxage: \"7\"\n"
 		resolver = "apiVersion: v1alpha1\nkind: ResolverConfig\nnameservers:\n  - address: 1.1.1.1\n"
+		module   = "apiVersion: v1alpha1\nkind: KernelModuleConfig\nname: ip_vs\n"
 		install  = "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: disk.transport == \"nvme\"\n"
 	)
 
@@ -97,6 +98,10 @@ func TestClassify(t *testing.T) {
 		{"a field without a rule", rendered(t, bundle, "machine:\n  features:\n    diskQuotaSupport: false\n"),
 			classify.Unknown, "v1alpha1: machine.features.diskQuotaSupport"},
 		{"install disk", rendered(t, bundle, install), classify.BootTime, "v1alpha1/UnattendedInstallConfig"},
+		// A module can be added while the node runs, which a new Talos may need beforehand.
+		{"a kernel module", rendered(t, bundle, module), classify.Unknown, "v1alpha1/KernelModuleConfig/ip_vs"},
+		{"a kernel module with parameters", rendered(t, bundle, module+"parameters: [conn_tab_bits=12]\n"),
+			classify.BootTime, "v1alpha1/KernelModuleConfig/ip_vs"},
 		{"another cluster's secrets", rendered(t, other), classify.Protected, "v1alpha1: machine.ca"},
 		// The most severe class wins, and only its reasons are reported.
 		{"label and bond", rendered(t, bundle, label, bond), classify.Connectivity, "v1alpha1/BondConfig/bond0"},
@@ -310,6 +315,7 @@ func TestClassifyADocumentAsAWhole(t *testing.T) {
 	const (
 		kubelet = render.DocKey("v1alpha1/KubeletConfig")
 		install = render.DocKey("v1alpha1/UnattendedInstallConfig")
+		module  = render.DocKey("v1alpha1/KernelModuleConfig/a")
 	)
 
 	doc := func(key render.DocKey, body string) *render.Config {
@@ -340,6 +346,8 @@ func TestClassifyADocumentAsAWhole(t *testing.T) {
 		// A document only one of the configs has.
 		{"the root document gone", render.RootKey, "machine:\n  type: worker\n", "", classify.Protected},
 		{"a Kubernetes component appearing", kubelet, "", "image: a\n", classify.LiveSafe},
+		// Talos never unloads a module.
+		{"a kernel module gone", module, "name: a\n", "", classify.BootTime},
 		{"the installer's document appearing", install, "", "installer:\n  image: a\n", classify.BootTime},
 	}
 

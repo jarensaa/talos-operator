@@ -138,6 +138,30 @@ func TestRedactKeepsNonSecretFields(t *testing.T) {
 	}
 }
 
+func TestRedactHidesCredentialsInTheDocumentsOfTalos115(t *testing.T) {
+	out := string(render.Redact([]byte(`apiVersion: v1alpha1
+kind: KubeAuthenticationWebhookConfig
+kubeconfig: |
+  users: [{name: a, user: {password: hunter2}}]
+---
+`)))
+	if strings.Contains(out, "hunter2") {
+		t.Errorf("a kubeconfig is not redacted:\n%s", out)
+	}
+
+	document := "apiVersion: v1alpha1\nkind: InlineDataVolumeConfig\nname: motd\nsecret: %s\nfiles:\n  - path: a\n    content: hunter2\n"
+
+	// What says of itself that it is secret is hidden whole, and what does not is not.
+	out = string(render.Redact([]byte(strings.ReplaceAll(document, "%s", "true"))))
+	if strings.Contains(out, "hunter2") || !strings.Contains(out, "name: motd") {
+		t.Errorf("a secret volume is not redacted, or not recognisable:\n%s", out)
+	}
+
+	if out = string(render.Redact([]byte(strings.ReplaceAll(document, "%s", "false")))); !strings.Contains(out, "hunter2") {
+		t.Errorf("a volume that is no secret is redacted:\n%s", out)
+	}
+}
+
 func TestRedactFailsClosedOnUnparsableInput(t *testing.T) {
 	out := string(render.Redact([]byte("token: [unclosed super-secret")))
 	if strings.Contains(out, "super-secret") {

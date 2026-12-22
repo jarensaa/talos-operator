@@ -28,9 +28,9 @@ import (
 // The components are configured where the contract has their config: in their own documents
 // from 1.14 on, in the v1alpha1 config before. A config must not have both.
 //
-// etcd is not part of it. Its metrics take an argument too, and Talos hands etcd its arguments
-// only when it starts it (internal/app/machined/pkg/system/services/etcd.go:111 in v1.14): a
-// config that names another one changes nothing until etcd is restarted, which no rollout does.
+// etcd is not part of it. Its metrics take an argument too, and before 1.15 Talos hands etcd its
+// arguments only when it starts it (internal/app/machined/pkg/system/services/etcd.go:111 in
+// v1.14): a config that names another one changes nothing there until the node reboots.
 func metricsPatch(contract *config.VersionContract) []byte {
 	if contract.MultidocKubernetesConfigSupported() {
 		return []byte(`apiVersion: v1alpha1

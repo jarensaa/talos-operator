@@ -91,9 +91,9 @@ func read(t *testing.T, dir, name string) string {
 // minor no Talos it knows runs, and an installer for every Talos release.
 func upstream() *catalog.Fake {
 	fake := &catalog.Fake{
-		Talos:      []string{"v1.12.9", "v1.13.4", "v1.13.5", "v1.14.0", "v1.14.1", "v1.14.2", "v1.15.0"},
+		Talos:      []string{"v1.12.9", "v1.13.4", "v1.13.5", "v1.14.0", "v1.14.1", "v1.14.2", "v1.15.0", "v1.16.0"},
 		Installers: map[string]bool{},
-		Latest:     map[string]string{"1.31": "1.31.9", "1.32": "1.32.4", "1.36": "1.36.5", "1.37": "1.37.1", "1.38": "1.38.0"},
+		Latest:     map[string]string{"1.31": "1.31.9", "1.32": "1.32.4", "1.36": "1.36.5", "1.37": "1.37.1", "1.38": "1.38.0", "1.39": "1.39.0"},
 		Tags:       map[string]bool{"v1.31.2": true, "v1.36.2": true, "v1.37.0": true},
 	}
 
@@ -142,8 +142,10 @@ func TestRunAfterRunTakesAClusterToTheNewestReleases(t *testing.T) {
 	for _, want := range []string{
 		"Talos v1.13.4 to v1.13.5",
 		"Talos v1.13.5 to v1.14.2",
+		"Talos v1.14.2 to v1.15.0",
 		"Kubernetes 1.36.2 to 1.36.5",
 		"Kubernetes 1.36.5 to 1.37.1",
+		"Kubernetes 1.37.1 to 1.38.0",
 		"",
 	} {
 		if got := step(t, run(t, bump.Options{Paths: []string{dir}})); got != want {
@@ -153,7 +155,7 @@ func TestRunAfterRunTakesAClusterToTheNewestReleases(t *testing.T) {
 
 	// Nothing but the two versions changed: the comments, the order and the other file are as
 	// they were. The contract is not a version to bump either.
-	want := cluster("my-cluster", "v1.14.2", "1.37.1")
+	want := cluster("my-cluster", "v1.15.0", "1.38.0")
 	want = strings.Replace(want, "versionContract: v1.14", "versionContract: v1.13", 1)
 
 	if got := read(t, dir, "cluster.yaml"); got != want {
@@ -166,8 +168,8 @@ func TestRunAfterRunTakesAClusterToTheNewestReleases(t *testing.T) {
 
 	// What is newer still and not taken is said, with the reason.
 	held := strings.Join(run(t, bump.Options{Paths: []string{dir}}).Outcomes[0].Held, "\n")
-	for _, part := range []string{"Talos v1.15.0 exists and is not taken", "newer than this operator's Talos machinery",
-		"Kubernetes 1.38.0 exists and is not taken", "does not run Kubernetes 1.38.0"} {
+	for _, part := range []string{"Talos v1.16.0 exists and is not taken", "newer than this operator's Talos machinery",
+		"Kubernetes 1.39.0 exists and is not taken", "does not run Kubernetes 1.39.0"} {
 		if !strings.Contains(held, part) {
 			t.Errorf("%q is not said in:\n%s", part, held)
 		}
@@ -188,8 +190,8 @@ func TestTheTwoWaitForEachOther(t *testing.T) {
 		{"Talos first", "v1.14.1", "1.37.0", bump.Options{}, "Talos v1.14.1 to v1.14.2", ""},
 		{"Kubernetes when it is asked for", "v1.14.1", "1.37.0", bump.Options{Kubernetes: true}, "Kubernetes 1.37.0 to 1.37.1", ""},
 		{"Talos when it is asked for", "v1.14.1", "1.37.0", bump.Options{Talos: true}, "Talos v1.14.1 to v1.14.2", ""},
-		{"both asked for is either", "v1.14.2", "1.37.0", bump.Options{Talos: true, Kubernetes: true}, "Kubernetes 1.37.0 to 1.37.1",
-			"Talos v1.15.0 exists and is not taken"},
+		{"both asked for is either", "v1.15.0", "1.37.0", bump.Options{Talos: true, Kubernetes: true}, "Kubernetes 1.37.0 to 1.37.1",
+			"Talos v1.16.0 exists and is not taken"},
 		// Talos 1.14 does not run Kubernetes 1.31, so Kubernetes has to move first.
 		{"a Talos minor waits for Kubernetes", "v1.13.5", "1.31.9", bump.Options{}, "Kubernetes 1.31.9 to 1.32.4",
 			"Talos v1.14.2 exists and is not taken: Talos v1.14.2 does not support Kubernetes 1.31.9"},
@@ -400,7 +402,7 @@ func TestEveryClusterIsBumped(t *testing.T) {
 	both := cluster("cluster-a", "v1.14.1", "1.37.0") + "---\n" + cluster("cluster-b", "v1.14.2", "1.37.0")
 	dir := repository(t, map[string]string{
 		"clusters.yaml": both,
-		"third.yml":     cluster("cluster-c", "v1.14.2", "1.37.1"),
+		"third.yml":     cluster("cluster-c", "v1.15.0", "1.38.0"),
 		"unadopted.yaml": "apiVersion: talos.jarensaa.github.io/v1alpha1\nkind: TalosCluster\n" +
 			"metadata: {name: cluster-d, namespace: talos-operator}\nspec: {}\n",
 	})
@@ -420,7 +422,7 @@ func TestEveryClusterIsBumped(t *testing.T) {
 
 	want := []string{
 		"TalosCluster talos-operator/cluster-a in clusters.yaml: Talos v1.14.1 to v1.14.2",
-		"TalosCluster talos-operator/cluster-b in clusters.yaml: Kubernetes 1.37.0 to 1.37.1",
+		"TalosCluster talos-operator/cluster-b in clusters.yaml: Talos v1.14.2 to v1.15.0",
 		"TalosCluster talos-operator/cluster-c in third.yml:",
 		"TalosCluster talos-operator/cluster-d in unadopted.yaml:",
 	}
@@ -433,7 +435,7 @@ func TestEveryClusterIsBumped(t *testing.T) {
 	}
 
 	if got, want := read(t, dir, "clusters.yaml"),
-		cluster("cluster-a", "v1.14.2", "1.37.0")+"---\n"+cluster("cluster-b", "v1.14.2", "1.37.1"); got != want {
+		cluster("cluster-a", "v1.14.2", "1.37.0")+"---\n"+cluster("cluster-b", "v1.15.0", "1.37.0"); got != want {
 		t.Fatalf("the file is now:\n%s", got)
 	}
 }

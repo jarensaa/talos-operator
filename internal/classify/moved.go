@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"math"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -30,6 +31,9 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	configdocs "github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
+	yaml "go.yaml.in/yaml/v4"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/jarensaa/talos-operator/internal/render"
 )
@@ -65,6 +69,7 @@ var movables = []movable{
 	{"KubeServiceAccountConfig", []string{"cluster.serviceAccount"}, serviceAccountValue},
 	{etcdEncryptionKind, []string{"cluster.secretboxEncryptionSecret", "cluster.aescbcEncryptionSecret"}, etcdEncryptionValue},
 	{"DiscoveryIdentityConfig", []string{"cluster.id", "cluster.secret"}, discoveryIdentityValue},
+	{"EtcdCAConfig", []string{"cluster.etcd.ca"}, etcdCAValue},
 
 	// The images are the Kubernetes upgrade's to change. The documents that name them are
 	// classified as their kind is: only the field that is gone would call it another version.
@@ -171,6 +176,69 @@ func (m *moves) field(path string, class Class) Class {
 	}
 
 	return class
+}
+
+// whole returns the class of a document only one of the configs has: that of its kind, but for
+// two kinds of which one form asks for less. desired is the document where the desired config is
+// the one that has it.
+func (m *moves) whole(key render.DocKey, desired []byte, class Class) Class {
+	switch {
+	case key.Kind() == workloadResourceKind && m.defaultReservation():
+		return LiveSafe
+	case key.Kind() == kernelModuleKind && onlyNames(desired):
+		// Talos loads the module at once, and a revert leaves it loaded: that is all that is left of
+		// it. A module whose parameters change, or that is no longer listed, stays as it is until a
+		// reboot.
+		return Unknown
+	default:
+		return class
+	}
+}
+
+// onlyNames reports whether a document says nothing but its name.
+func onlyNames(doc []byte) bool {
+	var fields map[string]any
+	if len(doc) == 0 || yaml.Unmarshal(doc, &fields) != nil {
+		return false
+	}
+
+	for field := range fields {
+		if field != "apiVersion" && field != "kind" && field != "name" {
+			return false
+		}
+	}
+
+	return true
+}
+
+// defaultReservation reports whether all that one config says of the workloads' resources and the
+// other does not is what Talos 1.15 reserves for the host without being told: the document its
+// contract generates then changes nothing.
+func (m *moves) defaultReservation() bool {
+	if !m.parse() {
+		return false
+	}
+
+	said := m.to
+	if said.WorkloadResourceConfig() == nil {
+		said = m.from
+	}
+
+	doc := said.WorkloadResourceConfig()
+	if doc == nil || said.Machine() == nil || !doc.KubepodsMemoryLimit().IsZero() || !doc.TalosContainersMemoryLimit().IsZero() ||
+		!doc.VirtualMachinesMemoryLimit().IsZero() {
+		return false
+	}
+
+	usual := constants.KubeletSystemReservedMemoryWorker
+	if said.Machine().Type().IsControlPlane() {
+		usual = constants.KubeletSystemReservedMemoryControlPlane
+	}
+
+	reserved, given := doc.MemoryReserved().Get()
+	want := resource.MustParse(usual)
+
+	return given && want.CmpInt64(int64(min(reserved, math.MaxInt64))) == 0 //nolint:gosec // bounded
 }
 
 // finding is one thing a difference does, with its class.
@@ -330,6 +398,15 @@ func authorityValue(issuing *x509.PEMEncodedCertificateAndKey, accepted []*x509.
 
 func apiServerCAValue(cfg config.Provider) (any, bool) {
 	c := cfg.K8sAPIServerCAConfig()
+	if c == nil {
+		return nil, false
+	}
+
+	return authorityValue(c.IssuingCA(), c.AcceptedCAs())
+}
+
+func etcdCAValue(cfg config.Provider) (any, bool) {
+	c := cfg.EtcdCAConfig()
 	if c == nil {
 		return nil, false
 	}

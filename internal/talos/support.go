@@ -32,7 +32,7 @@ import (
 // TestMaxSupportedMinorMatchesMachinery keeps it in step with go.mod.
 const (
 	MinSupportedTalos      = "1.13.0"
-	MaxSupportedTalosMinor = 14
+	MaxSupportedTalosMinor = 15
 )
 
 // SupportsTalos reports whether a node running tag (e.g. v1.14.2) is in the supported range.
