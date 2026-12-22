@@ -1111,7 +1111,7 @@ Designed in §15; proposed (§12.31), and being built. In this order, because ev
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built and tested against fakes; the e2e on three control planes is what is left.** `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
 - **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
-- **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top; until then `bump` still gets the layouts of §15.5 wrong. **Shown when:** every layout of §15.5 is edited in the right place or refused.
+- **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Built.** **Shown when:** every layout of §15.5 is edited in the right place or refused.
 - **M16 The proposer** (§16). Readiness in status, the `TalosProposer`, its Deployment, GitHub. **Shown when:** on QEMU with Flux, a cluster goes from its adoption through a Talos and a Kubernetes upgrade to a raised contract by merging what is proposed and nothing else, and an owner has done a release with it on GitHub.
 
 ### Later, unscheduled
@@ -1522,7 +1522,7 @@ Implemented in `internal/classify/moved.go` (what only moved) and `plan.PlanRoll
 
 Two things of the first design were dropped. A raise need not be the only change: whatever else the spec changes is classified beside it, and approved or refused for what it is. And it is not held to one minor at a time: the operator cannot see which contract a node's config was generated at, and does not need to, because it compares what the two configs say. A contract can be lowered the same way.
 
-**Layers have to be in the form of the contract.** Talos refuses a config that says something in both forms, so a layer that sets, say, `machine.install.disk` is rewritten in the same change. The machine reports what conflicts and nothing is rolled out. Rewriting layers is what `migrate` is for (§15.5).
+**Layers have to be in the form of the contract.** Talos refuses a config that says something in both forms, so a layer that sets, say, `machine.install.disk` is rewritten in the same change. The machine reports what conflicts and nothing is rolled out. `migrate` writes the contract and leaves such a layer to its owner (§15.5).
 
 **Adoption** takes the contract from the form of the config, not from the Talos version the nodes run: a cluster that was upgraded has configs of the contract it was made with.
 
@@ -1534,22 +1534,23 @@ Not yet known: whether Talos restarts etcd or an API server when their config mo
 
 **What works.** With the TalosCluster in a plain file that a Flux Kustomization applies, `bump` does what §7.5 says. Run after run it took a file from Talos 1.13.0 and Kubernetes 1.35.0 to the newest of 1.14 and 1.37, in an order the operator can follow, changing only the version. It stopped at Kubernetes 1.38 and said that Talos 1.14 does not run it. Encrypted Secrets and Flux's own objects next to it are ignored.
 
-**What does not:**
+**What did not,** and what was done about it:
 
-| Found | What happens | What to do |
+| Found | What happened | What was done |
 |---|---|---|
-| The version is overridden by a `patches` entry of a Flux Kustomization | It bumps the file, exits 0, and the cluster's version does not change | The same (§16.4) |
-| A Kustomize base and an overlay both name versions | Each file is bumped as a cluster of its own: Talos in the base, where the overlay hides it, and Kubernetes in the overlay | Build what Flux builds, and write where exactly one place changes the result (§16.4) |
-| `${TALOS_VERSION}` filled in by `postBuild.substitute` | Refused: "unparsable version" | Right, but should say what it met |
-| `versionContract` stays at v1.13 through all of the above | Nothing says so | Report it; `migrate` (below) raises it |
+| The version is overridden by a `patches` entry of a Flux Kustomization | It bumps the file, exits 0, and the cluster's version does not change | `--flux-kustomization` builds what Flux builds, and writes where exactly one place changes the result (§16.4) |
+| A Kustomize base and an overlay both name versions | Each file is bumped as a cluster of its own: Talos in the base, where the overlay hides it, and Kubernetes in the overlay | The same. Without the option, two files that name the versions of one cluster are left alone, and it says why |
+| `${TALOS_VERSION}` filled in by `postBuild.substitute` | Refused: "unparsable version" | With the option it says that a substitution sets the version, and where |
+| `versionContract` stays at v1.13 through all of the above | Nothing says so | `bump` says so; `migrate` (below) raises it |
 | `validate` passes a raise of the contract that the operator blocks, a contract newer than the Talos asked for, and `v1.99` | "nothing wrong" | Refuse a contract newer than `versions.talos`; with `--base`, refuse a raise the operator would not take |
 | It reads the file and not the cluster | A bump may land on top of a halted upgrade; the operator does not start it | Stays (§12.29): the operator is the one that holds it |
 | The image tag of the command is written into the workflow | It can differ from the operator in the cluster. An older one offers less; a newer one writes a version the operator refuses | The example reads the tag from the repository's HelmRelease |
 
-**What it becomes.** A patch release goes on as now. For a minor:
+**What it became** (`internal/manifests`, `internal/bump`). A patch release goes on as before. For a minor:
 
-- `bump` writes a minor only when nothing before it is open. It runs those checks that need only the manifests, and prints the entries to acknowledge and the changes to make, in Markdown, for the pull request the workflow opens. It never writes an acknowledgement.
-- `migrate`, new, writes what a record's migrations change: the contract, and layers of the spec where a rewrite is exact. Where one is not (a containerd fragment, say), it says what to change and leaves the file alone. It is held to what `bump` is: every other byte stays, and what it wrote passes `validate`.
+- `bump` writes a minor only when those checks that need only the manifests find nothing. It prints the entries to acknowledge and the migrations that are outstanding. It never writes an acknowledgement.
+- `migrate` writes what a record's migrations change: the contract, and a config layer where the record has one that is the same for every cluster (`releases.Entry.Layer`). For 1.14 that is the one that leaves workload isolation out, unless a layer says something about it already. It is held to what `bump` is: every other byte stays, and what it wrote passes `validate`.
+- **It translates no layer of the owner's.** The first design had it rewrite those with an exact counterpart in the new form. A layer is a piece of somebody's text with their comments, and which pieces have a counterpart changes with every release. So where a layer is in the old form, nothing is written, and the problem names it.
 - The operator still writes no spec (§12.14), and neither command reaches a cluster (§12.26). What only a cluster can tell, such as whether every node is on the new version, the operator decides when the change arrives: a migration merged too early waits, and says for what.
 
 For an owner who runs these commands, a minor is then: the operator's release that supports it; a pull request with the changes to make first; one with the version and the acknowledgements; and, a while after the upgrade, one from `migrate`. Where the proposer runs (§16), it opens these itself, and neither command is needed.

@@ -23,10 +23,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/validate"
 )
 
@@ -66,6 +68,7 @@ func validateCommand(ctx context.Context, args []string, stdout, stderr io.Write
 		base     paths
 		offline  bool
 		releases string
+		flux     string
 	)
 
 	flags := flag.NewFlagSet("validate", flag.ContinueOnError)
@@ -74,6 +77,7 @@ func validateCommand(ctx context.Context, args []string, stdout, stderr io.Write
 		"With it, the step from the one to the other is checked: no downgrade, and no version that cannot be reached.")
 	flags.BoolVar(&offline, "offline", false, "Ask nothing upstream: whether the installer and the Kubernetes release exist is not checked.")
 	flags.StringVar(&releases, "kubernetes-releases", catalog.DefaultKubernetesReleases, "Where Kubernetes publishes its releases.")
+	flags.StringVar(&flux, "flux-kustomization", "", fluxUsage+" The same goes for --base.")
 	flags.Usage = func() {
 		fmt.Fprint(stderr, validateUsage) //nolint:errcheck // usage, to a terminal
 		flags.PrintDefaults()
@@ -94,6 +98,16 @@ func validateCommand(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 
 	opts := validate.Options{Paths: flags.Args(), Base: base}
+
+	if flux != "" {
+		var err error
+		if opts, err = builtByFlux(ctx, flux, flags.Args(), base); err != nil {
+			fmt.Fprintln(stderr, "validate:", err) //nolint:errcheck // to a terminal
+
+			return 2
+		}
+	}
+
 	if !offline {
 		opts.Source = &catalog.HTTP{KubernetesReleases: releases}
 	}
@@ -147,4 +161,55 @@ func validateCommand(ctx context.Context, args []string, stdout, stderr io.Write
 	fmt.Fprintln(stdout, "nothing wrong") //nolint:errcheck // to a terminal
 
 	return 0
+}
+
+// builtByFlux is what a Flux Kustomization builds from the root of a repository, and from the
+// root it had before the change.
+func builtByFlux(ctx context.Context, name string, roots, base []string) (validate.Options, error) {
+	if len(roots) != 1 || len(base) > 1 {
+		return validate.Options{}, errors.New("with a Flux Kustomization, name one directory: the root of the repository it applies")
+	}
+
+	build := func(name, root string) ([]manifests.Document, error) {
+		flux, err := readFlux(name)
+		if err != nil {
+			return nil, err
+		}
+		defer flux.Close() //nolint:errcheck // a temporary directory
+
+		tree, err := manifests.ReadTree(root)
+		if err != nil {
+			return nil, err
+		}
+
+		objects, err := flux.Build(ctx, tree)
+		if err != nil {
+			return nil, err
+		}
+
+		return manifests.YAML(objects)
+	}
+
+	var (
+		out validate.Options
+		err error
+	)
+
+	if out.Built, err = build(name, roots[0]); err != nil || len(base) == 0 {
+		return out, err
+	}
+
+	// The Kustomization is part of the change if it is in the repository: the base has its own.
+	if inside, err := filepath.Rel(roots[0], name); err == nil && filepath.IsLocal(inside) {
+		file, _, _ := strings.Cut(filepath.Join(base[0], inside), "#")
+		if _, err := os.Stat(file); err == nil {
+			name = filepath.Join(base[0], inside)
+		}
+	}
+
+	if out.BaseBuilt, err = build(name, base[0]); err != nil {
+		return out, fmt.Errorf("base: %w", err)
+	}
+
+	return out, nil
 }

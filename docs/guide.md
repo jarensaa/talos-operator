@@ -462,17 +462,29 @@ It exits with 0 when it wrote a version or there is none newer to take, with 1 w
 
 Five things to know:
 
-- **The version has to be written in the TalosCluster itself.** With Flux, that is a TalosCluster in a file its Kustomization applies as it is. If a `patches` entry of the Flux Kustomization or a Kustomize overlay sets the versions, the command does not see that it does: it can write into a file whose version is overridden, and the cluster stays where it is. A version filled in by `postBuild.substitute` is refused. In both cases, move the versions into the TalosCluster, or bump them another way.
-- **It leaves `configGeneration.versionContract` alone.** An upgrade does not need it raised. When and how to raise it is under [Raising the version contract](#raising-the-version-contract).
+- **With Kustomize or Flux, say which Kustomization applies the files** (below). Without that the command takes every file for what it says, and cannot know that an overlay or a patch sets another version.
+- **It leaves `configGeneration.versionContract` alone,** and says when it is behind. An upgrade does not need it raised. `migrate` writes it; when and why is under [Raising the version contract](#raising-the-version-contract).
 - **It reads the file, not the cluster.** A second bump can be committed before the first is rolled out. The operator then goes from what the nodes run to what the spec says in one plan, Kubernetes one minor at a time. To have one upgrade finish before the next is proposed, let the script wait while `status.versions.plan` of the TalosCluster lists a step.
 - **It takes a release the day it is out.** Neither Image Factory nor the Kubernetes release site says how old a release is. The Renovate example waits some days; if you want that, use it instead.
 - **A minor is a decision.** A new minor of Kubernetes removes APIs and flags, and one of Talos changes more than a patch does. The operator refuses a Kubernetes upgrade that would strand what the cluster uses, but it cannot read release notes. The example workflow pushes patch releases by themselves with `--patch`; run the command without it where a human looks at the result, such as in a job that opens a pull request.
+
+**With Flux**, give the file that holds the Flux Kustomization, and the root of the repository in place of the cluster's directory:
+
+```bash
+manager bump --flux-kustomization clusters/home/talos.yaml .
+```
+
+The command then builds the path as Flux does, with overlays, components, patches and `postBuild.substitute`, and writes the version in the one place that changes the result: the TalosCluster's file, an overlay or a patch in it. It writes nothing, and says why, when the version is set in the Flux Kustomization itself, when it comes from a ConfigMap or a Secret (`substituteFrom`), or when another cluster is built from the same file. Add `#name` to the file if it holds several Kustomizations. `validate` and `migrate` take the same option; `validate --base` then takes the root of the repository as it was. Nothing is fetched for a build: a path with a remote base is refused.
+
+If you want this done for you as pull requests, one at a time and only when the cluster is ready, see [Pull requests from the cluster](#pull-requests-from-the-cluster).
 
 Use the image of the operator release the cluster runs: which versions go together is what that release was built with.
 
 ## Raising the version contract
 
 `configGeneration.versionContract` is the Talos minor whose config format your nodes' configs are written in. Upgrading Talos does not change it, and Talos keeps reading older formats for a while, so there is no hurry. Raise it once every node runs the new minor and has done so for some days: a node cannot go back to its previous Talos with a config that one does not know. The operator does not roll it out before a day has passed (`MigrationDelayed`); `rollout.migrationDelay` changes that.
+
+`manager migrate`, a command like `bump`, writes the contract into your files, and leaves out what would take a reboot. It does not translate config layers: if one of yours says something in the old form, it writes nothing and names it.
 
 From `v1.13` to `v1.14`:
 

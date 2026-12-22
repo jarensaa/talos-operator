@@ -90,12 +90,12 @@ func TestBumpCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := manifests(t, tt.cluster)
+			dir := repositoryOf(t, tt.cluster)
 			tt.opts.Paths, tt.opts.Source = []string{dir}, tt.source
 
 			var stdout, stderr bytes.Buffer
 
-			if got := bumpRun(context.Background(), tt.opts, &stdout, &stderr); got != tt.status {
+			if got := bumpRun(context.Background(), "bump", bump.Run, tt.opts, &stdout, &stderr); got != tt.status {
 				t.Fatalf("exit status %d, want %d\nstdout: %s\nstderr: %s", got, tt.status, stdout.String(), stderr.String())
 			}
 
@@ -122,7 +122,7 @@ func TestBumpCommand(t *testing.T) {
 // What the command makes of its arguments, before it asks anyone anything.
 func TestBumpCommandArguments(t *testing.T) {
 	ctx := context.Background()
-	unreachable := manifests(t, unreachableCluster)
+	unreachable := repositoryOf(t, unreachableCluster)
 
 	tests := []struct {
 		name   string

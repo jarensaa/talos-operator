@@ -89,7 +89,8 @@ var talosRecords = []Record{
 		{Section: "Filesystem Trim", Verdict: Migrate, Why: "On by default in a config of the new contract."},
 		{Section: "Unattended Install Configuration", Verdict: Migrate, Why: "Comes with the version contract."},
 		{Section: "Workload Isolation (sandboxd)", Verdict: Migrate,
-			Why: "On in a config of the new contract, and an upgrade alone does not turn it on. It takes a reboot, so migrating leaves it out."},
+			Why:   "On in a config of the new contract, and an upgrade alone does not turn it on. It takes a reboot, so migrating leaves it out.",
+			Layer: "apiVersion: v1alpha1\nkind: SecurityProfileConfig\n$patch: delete\n"},
 		{Section: "In-tree Volume Plugins Deprecated", Verdict: NotAffected, Why: "Only with workload isolation, which an upgrade does not turn on."},
 		{
 			Section: "Secure Boot images no longer have lockdown=confidentiality enabled by default", Verdict: Acknowledge,
@@ -139,6 +140,8 @@ var talosRecords = []Record{
 			Section: "Kernel", Verdict: Check, ID: "talos-1.15/ipvs-kube-proxy",
 			Why: "IPVS is a module now, and nothing loads it by itself. Naming a module that an older kernel has built in does nothing there.",
 			Do:  "add a KernelModuleConfig for ip_vs and one for its scheduler, such as ip_vs_rr, or change the mode", Applies: proxyWithoutIPVS,
+			// The scheduler is kube-proxy's default, and the other two are what it looks for as well.
+			Layer: module("ip_vs") + "---\n" + module("ip_vs_rr") + "---\n" + module("ip_vs_wrr") + "---\n" + module("ip_vs_sh"),
 		},
 		{
 			Section: "Kernel", Verdict: Acknowledge, ID: "talos-1.15/ipvs",
@@ -201,4 +204,9 @@ var talosRecords = []Record{
 		{Section: "Kernel Log Extra Tags", Verdict: NotAffected, Why: "New, and used by whoever declares it."},
 		{Section: "Boot and Install", Verdict: NotAffected, Why: "Talos waits longer for its own disk, and refuses to install to one in other use."},
 	}},
+}
+
+// module is the document that has a kernel module loaded.
+func module(name string) string {
+	return "apiVersion: v1alpha1\nkind: KernelModuleConfig\nname: " + name + "\n"
 }

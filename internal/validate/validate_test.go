@@ -20,6 +20,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/talos/talostest"
 	"github.com/jarensaa/talos-operator/internal/validate"
 )
@@ -455,54 +457,48 @@ func TestAClusterWithoutItsMachinesNamesItsImages(t *testing.T) {
 	}
 }
 
-// A change that is not written yet is checked in place of the file it would be written to, and
-// against the files as they are.
-func TestAnEditIsCheckedInPlaceOfTheFile(t *testing.T) {
+// What a repository builds to is checked like files, and against what it built to before a change.
+func TestWhatIsBuiltIsCheckedLikeFiles(t *testing.T) {
 	dir := valid().write(t)
 
-	files, err := validate.Files([]string{dir})
-	if err != nil {
-		t.Fatal(err)
-	}
+	built := func(from, to string) []manifests.Document {
+		var out []manifests.Document
 
-	var file string
+		if err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(file) != ".yaml" {
+				return err
+			}
 
-	for _, name := range files {
-		if filepath.Base(name) == "cluster.yaml" {
-			file = name
+			raw, err := os.ReadFile(file)
+			out = append(out, manifests.Document{From: file, Content: []byte(strings.Replace(string(raw), from, to, 1))})
+
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
+
+		return out
 	}
 
-	// Every YAML file is listed, whatever it holds, and nothing else is.
-	if len(files) != 4 || file == "" {
-		t.Fatalf("files %q", files)
-	}
+	opts := validate.Options{BaseBuilt: built("", ""), Source: upstream()}
 
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	edit := func(from, to string) map[string][]byte {
-		return map[string][]byte{file: []byte(strings.Replace(string(raw), from, to, 1))}
-	}
-
-	opts := validate.Options{Paths: []string{dir}, Base: []string{dir}, Source: upstream()}
-
-	opts.Edited = edit("kubernetes: 1.37.1", "kubernetes: 1.37.0")
+	opts.Built = built("kubernetes: 1.37.1", "kubernetes: 1.37.0")
 	if problems, _ := run(t, opts); len(problems) != 1 || !strings.Contains(problems[0], "not downgraded") {
 		t.Fatalf("problems %q", problems)
 	}
 
-	opts.Edited = edit("talos: v1.14.2", "talos: v1.14.9")
+	opts.Built = built("talos: v1.14.2", "talos: v1.14.9")
 	if problems, _ := run(t, opts); len(problems) != 1 || !strings.Contains(problems[0], "no installer of Talos v1.14.9") {
 		t.Fatalf("problems %q", problems)
 	}
 
-	// The file itself is as it was, and passes.
-	opts.Edited = nil
+	opts.Built = opts.BaseBuilt
 	if problems, _ := run(t, opts); len(problems) != 0 {
 		t.Fatalf("problems %q", problems)
+	}
+
+	if _, err := validate.Run(context.Background(), validate.Options{Source: upstream()}); err == nil {
+		t.Fatal("nothing to check is an error")
 	}
 }
 

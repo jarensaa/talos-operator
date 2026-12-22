@@ -17,210 +17,215 @@ limitations under the License.
 package bump
 
 import (
-	"bytes"
+	"context"
 	"errors"
-	"fmt"
-	"unicode/utf8"
+	"slices"
+	"strings"
+	"time"
 
-	yamlv4 "go.yaml.in/yaml/v4"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"sigs.k8s.io/yaml"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
+	"github.com/jarensaa/talos-operator/internal/adopt"
+	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/plan"
+	"github.com/jarensaa/talos-operator/internal/releases"
+	"github.com/jarensaa/talos-operator/internal/validate"
 )
 
-// A version is changed where the file writes it and nowhere else: the file is a human's, with
-// its comments, its order and its quotes, and a bump that wrote it out again from the object
-// would make every one of them part of the change.
+// Writer makes changes to a repository's files, one kind for each thing that is ever written. A
+// change is made where building the files shows that it does what is meant and nothing else
+// (manifests.Repository.Change), and has to pass the validate check. It writes no file: what it
+// returns is the repository as it would be.
+type Writer struct {
+	Source catalog.Source
+	Now    func() time.Time
 
-// separator begins the line between two documents of a file. It is where the validate check
-// splits a file too (utilyaml.NewYAMLReader), so both see the same documents.
-var separator = []byte("---")
-
-// found is one TalosCluster in a file.
-type found struct {
-	// offset is where its document begins in the file, and raw the document.
-	offset  int
-	raw     []byte
-	cluster *talosv1alpha1.TalosCluster
+	// root is the directory the names of the files are from.
+	root string
 }
 
-// clusters returns the TalosClusters a file holds, in the order it holds them. A document that
-// is something else, or nothing that can be read, is none of this command's business.
-func clusters(content []byte) []found {
-	var (
-		out    []found
-		offset int
-	)
-
-	document := func(end int) {
-		raw := content[offset:end]
-
-		var meta metav1.TypeMeta
-		if err := yaml.Unmarshal(raw, &meta); err != nil || meta.Kind != "TalosCluster" {
-			return
-		}
-
-		if gv, err := schema.ParseGroupVersion(meta.APIVersion); err != nil || gv.Group != talosv1alpha1.GroupVersion.Group {
-			return
-		}
-
-		tc := &talosv1alpha1.TalosCluster{}
-		if err := yaml.Unmarshal(raw, tc); err != nil {
-			return
-		}
-
-		out = append(out, found{offset: offset, raw: raw, cluster: tc})
-	}
-
-	for at := 0; at < len(content); {
-		end := len(content)
-		if i := bytes.IndexByte(content[at:], '\n'); i >= 0 {
-			end = at + i + 1
-		}
-
-		if bytes.HasPrefix(content[at:end], separator) {
-			document(at)
-
-			offset = end
-		}
-
-		at = end
-	}
-
-	document(len(content))
-
-	return out
+// Written is a change that was made, or why it was not.
+type Written struct {
+	Repository *manifests.Repository
+	// File is where the change is, and Line where in it. With several, the first.
+	File string
+	Line int
+	// Problems is why nothing was written.
+	Problems []string
+	// Acknowledge is what the change waits for: nothing is wrong with it.
+	Acknowledge []validate.Finding
 }
 
-// write returns the file with the cluster's Talos or Kubernetes version replaced by to, and
-// every other byte as it was.
-func (f found) write(content []byte, kind, to string) ([]byte, error) {
-	key, from := "talos", f.cluster.Spec.Versions.Talos
-	if kind == plan.StepKubernetes {
-		key, from = "kubernetes", f.cluster.Spec.Versions.Kubernetes
+// Version writes the next Talos or Kubernetes version of a cluster.
+func (w *Writer) Version(ctx context.Context, repo *manifests.Repository, cluster manifests.Object,
+	step plan.VersionStep) (*Written, error) {
+	key := "talos"
+	if step.Kind == plan.StepKubernetes {
+		key = "kubernetes"
 	}
 
-	at, err := scalar(f.raw, from, "spec", "versions", key)
+	return w.write(ctx, repo, func(repo *manifests.Repository) (*manifests.Repository, manifests.Candidate, error) {
+		return repo.Change(ctx, cluster, "versions."+key, step.From, manifests.Set(step.To, "versions", key),
+			manifests.Occurrences(repo.Tree, step.From, step.To))
+	})
+}
+
+// Migration writes what follows an upgrade: a newer version contract, and the layers that go with
+// it.
+func (w *Writer) Migration(ctx context.Context, repo *manifests.Repository, cluster manifests.Object,
+	item releases.Item) (*Written, error) {
+	tc, err := typed(cluster)
 	if err != nil {
-		return nil, fmt.Errorf("versions.%s: %w", key, err)
+		return nil, err
 	}
 
-	at += f.offset
+	if !strings.HasSuffix(item.ID, "/version-contract") || tc.Spec.Versions == nil {
+		return &Written{Problems: []string{"this operator does not write it"}}, nil
+	}
 
-	out := make([]byte, 0, len(content)+len(to))
-	out = append(out, content[:at]...)
-	out = append(out, to...)
-	out = append(out, content[at+len(from):]...)
+	from := adopt.VersionContract(&tc.Spec)
+	to := contractOf(tc.Spec.Versions.Talos)
 
-	// What was written is read back: the cluster must now ask for exactly this, and for nothing
-	// else that it did not ask for before.
-	after := clusters(out)
-	before := clusters(content)
+	edits := []func(*manifests.Repository) (*manifests.Repository, manifests.Candidate, error){
+		func(repo *manifests.Repository) (*manifests.Repository, manifests.Candidate, error) {
+			return repo.Change(ctx, cluster, "configGeneration.versionContract", from,
+				manifests.Set(to, "configGeneration", "versionContract"), manifests.Occurrences(repo.Tree, from, to))
+		},
+	}
 
-	for i := range before {
-		want := before[i].cluster.DeepCopy()
-		if before[i].offset == f.offset {
-			if kind == plan.StepKubernetes {
-				want.Spec.Versions.Kubernetes = to
-			} else {
-				want.Spec.Versions.Talos = to
-			}
+	for _, layer := range item.Layers {
+		if !says(repo, layer) {
+			edits = append(edits, addLayer(ctx, cluster, layer))
+		}
+	}
+
+	return w.write(ctx, repo, edits...)
+}
+
+// Repair adds the config documents that do what a check asks for before an upgrade.
+func (w *Writer) Repair(ctx context.Context, repo *manifests.Repository, cluster manifests.Object, layer string) (*Written, error) {
+	return w.write(ctx, repo, addLayer(ctx, cluster, layer))
+}
+
+// Field is a field of a TalosCluster's spec and its value.
+type Field struct {
+	Path  []string
+	Value any
+}
+
+// Record writes fields that a cluster has and its files do not.
+func (w *Writer) Record(ctx context.Context, repo *manifests.Repository, cluster manifests.Object, fields []Field) (*Written, error) {
+	edits := make([]func(*manifests.Repository) (*manifests.Repository, manifests.Candidate, error), 0, len(fields))
+
+	for _, f := range fields {
+		edits = append(edits, func(repo *manifests.Repository) (*manifests.Repository, manifests.Candidate, error) {
+			return repo.Change(ctx, cluster, strings.Join(f.Path, "."), "", manifests.Set(f.Value, f.Path...),
+				manifests.Insert(repo.Tree, "TalosCluster", f.Value, f.Path...))
+		})
+	}
+
+	return w.write(ctx, repo, edits...)
+}
+
+func addLayer(ctx context.Context, cluster manifests.Object,
+	layer string) func(*manifests.Repository) (*manifests.Repository, manifests.Candidate, error) {
+	return func(repo *manifests.Repository) (*manifests.Repository, manifests.Candidate, error) {
+		item := map[string]any{"inline": layer}
+
+		return repo.Change(ctx, cluster, "config", "", manifests.Add(item, "config"),
+			manifests.Append(repo.Tree, "TalosCluster", item, "config"))
+	}
+}
+
+// says reports whether the operator's resources have config documents of the kind a layer is about
+// already. Then somebody decided about it.
+func says(repo *manifests.Repository, layer string) bool {
+	docs, err := manifests.YAML(repo.Objects)
+	if err != nil {
+		return false
+	}
+
+	for line := range strings.Lines(layer) {
+		if kind := strings.TrimSpace(line); strings.HasPrefix(kind, "kind: ") &&
+			slices.ContainsFunc(docs, func(doc manifests.Document) bool { return strings.Contains(string(doc.Content), kind) }) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func contractOf(talos string) string {
+	parts := strings.SplitN(talos, ".", 3)
+
+	return strings.Join(parts[:min(2, len(parts))], ".")
+}
+
+func typed(object manifests.Object) (*talosv1alpha1.TalosCluster, error) {
+	tc := &talosv1alpha1.TalosCluster{}
+
+	return tc, runtime.DefaultUnstructuredConverter.FromUnstructured(object.Object, tc)
+}
+
+// write makes edits one after the other and checks what comes of them.
+func (w *Writer) write(ctx context.Context, repo *manifests.Repository,
+	edits ...func(*manifests.Repository) (*manifests.Repository, manifests.Candidate, error),
+) (*Written, error) {
+	out := &Written{Repository: repo}
+
+	for _, edit := range edits {
+		next, at, err := edit(out.Repository)
+
+		var refused *manifests.Refusal
+		if errors.As(err, &refused) {
+			return &Written{Problems: []string{refused.Why}}, nil
 		}
 
-		if len(after) != len(before) || !equal(after[i].cluster, want) {
-			return nil, fmt.Errorf("versions.%s: writing %s where the file says %s would change more than that", key, to, from)
+		if err != nil {
+			return nil, err
+		}
+
+		out.Repository = next
+
+		if out.File == "" {
+			out.File, out.Line = at.File, at.Line
+		}
+	}
+
+	found, err := w.check(ctx, out.Repository, repo)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, f := range found {
+		switch {
+		case f.Skipped:
+		case f.Acknowledge != "":
+			out.Acknowledge = append(out.Acknowledge, f)
+		default:
+			out.Problems = append(out.Problems, f.String())
 		}
 	}
 
 	return out, nil
 }
 
-func equal(a, b *talosv1alpha1.TalosCluster) bool {
-	left, errA := yaml.Marshal(a)
-	right, errB := yaml.Marshal(b)
-
-	return errA == nil && errB == nil && bytes.Equal(left, right)
-}
-
-// scalar finds where a document writes the value at a path of keys, and returns the offset of
-// the value in the document. It refuses a value it does not find written there as it is: one
-// that comes through an alias or a merge key is shared with something else, and changing it
-// would change that too.
-func scalar(doc []byte, value string, path ...string) (int, error) {
-	var root yamlv4.Node
-	if err := yamlv4.Unmarshal(doc, &root); err != nil {
-		return 0, errors.New("the document cannot be read")
-	}
-
-	node := &root
-	if node.Kind == yamlv4.DocumentNode && len(node.Content) == 1 {
-		node = node.Content[0]
-	}
-
-	for _, key := range path {
-		var next *yamlv4.Node
-
-		if node.Kind == yamlv4.MappingNode {
-			for i := 0; i+1 < len(node.Content); i += 2 {
-				if node.Content[i].Value == key {
-					next = node.Content[i+1]
-				}
-			}
-		}
-
-		if next == nil {
-			return 0, errors.New("it is not written in the document itself (an alias or a merge key?), so it is not changed here")
-		}
-
-		node = next
-	}
-
-	if node.Kind != yamlv4.ScalarNode || node.Value != value {
-		return 0, errors.New("it is not written in the document itself (an alias?), so it is not changed here")
-	}
-
-	at, err := position(doc, node.Line, node.Column)
+// check runs the validate check on what a repository builds to, against what it was before.
+func (w *Writer) check(ctx context.Context, repo, before *manifests.Repository) ([]validate.Finding, error) {
+	built, err := manifests.YAML(repo.Objects)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	// A quoted value begins with its quote.
-	if node.Style&(yamlv4.DoubleQuotedStyle|yamlv4.SingleQuotedStyle) != 0 {
-		at++
-	}
+	opts := validate.Options{Built: built, Source: w.Source, Now: w.Now}
 
-	if !bytes.HasPrefix(doc[min(at, len(doc)):], []byte(value)) {
-		return 0, fmt.Errorf("%s is not written as it is read (line %d), so it is not changed here", value, node.Line)
-	}
-
-	return at, nil
-}
-
-// position is the offset in a document of a line and a column, as the YAML parser counts them:
-// from one, and a column in characters.
-func position(doc []byte, line, column int) (int, error) {
-	at := 0
-
-	for range line - 1 {
-		i := bytes.IndexByte(doc[at:], '\n')
-		if i < 0 {
-			return 0, fmt.Errorf("there is no line %d", line)
+	if before != nil {
+		if opts.BaseBuilt, err = manifests.YAML(before.Objects); err != nil {
+			return nil, err
 		}
-
-		at += i + 1
 	}
 
-	for range column - 1 {
-		_, size := utf8.DecodeRune(doc[at:])
-		if size == 0 {
-			return 0, fmt.Errorf("line %d has no column %d", line, column)
-		}
-
-		at += size
-	}
-
-	return at, nil
+	return validate.Run(ctx, opts)
 }

@@ -314,6 +314,8 @@ func main() {
 			os.Exit(validateCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 		case "bump":
 			os.Exit(bumpCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+		case "migrate":
+			os.Exit(migrateCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 		}
 	}
 

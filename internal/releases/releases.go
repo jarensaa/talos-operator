@@ -75,6 +75,10 @@ type Entry struct {
 	// Acknowledge without Applies is asked of every cluster.
 	Do      string
 	Applies func(Machine) Answer
+
+	// Layer is config documents that do it when they are added to the cluster's config layers, and
+	// that are the same for every cluster: what may be written without anybody working it out.
+	Layer string
 }
 
 // Record is the decisions about one minor of a product.
@@ -128,6 +132,8 @@ type Item struct {
 	Machines []string
 	// Unsure is set when it could not be told of any machine whether it applies.
 	Unsure bool
+	// Layers are the config documents that do what is asked for, where a record has them.
+	Layers []string
 }
 
 func (i Item) String() string {
@@ -210,6 +216,12 @@ func before(records []Record, acknowledged []string, machines []Machine) Preflig
 
 			switch {
 			case e.Verdict == Check:
+				if e.Layer != "" {
+					for i := range applies {
+						applies[i].Layers = []string{e.Layer}
+					}
+				}
+
 				out.Findings = append(out.Findings, applies...)
 				out.Unknown = append(out.Unknown, unknown...)
 			case slices.Contains(acknowledged, e.ID):
@@ -274,6 +286,34 @@ func join(items []Item, id, message, machine string) []Item {
 	return items
 }
 
+// Repair is the config documents that do what an entry asks for before an upgrade, by its ID; false
+// where a human has to work it out.
+func Repair(id string) (string, bool) {
+	for _, r := range Records() {
+		for _, e := range r.Entries {
+			if e.ID == id && e.Verdict == Check && e.Layer != "" {
+				return e.Layer, true
+			}
+		}
+	}
+
+	return "", false
+}
+
+// Do is what an entry asks for, by its ID: the text of the record, which says nothing of any
+// cluster. It is empty where no record has the entry.
+func Do(id string) string {
+	for _, r := range Records() {
+		for _, e := range r.Entries {
+			if e.ID == id {
+				return e.Do
+			}
+		}
+	}
+
+	return ""
+}
+
 // ContractID names the migration to the version contract of a Talos minor.
 func ContractID(minor uint) string { return fmt.Sprintf("%s-1.%d/version-contract", Talos, minor) }
 
@@ -291,11 +331,20 @@ func After(talos, contract string) []Item {
 		return nil
 	}
 
-	var deprecated []string
+	var deprecated, layers []string
 
 	for minor := pinned.Minor() + 1; minor <= runs.Minor(); minor++ {
-		if r, ok := Find(Talos, minor); ok && slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Verdict == Migrate }) {
-			deprecated = append(deprecated, r.Name())
+		r, ok := Find(Talos, minor)
+		if !ok || !slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Verdict == Migrate }) {
+			continue
+		}
+
+		deprecated = append(deprecated, r.Name())
+
+		for _, e := range r.Entries {
+			if e.Verdict == Migrate && e.Layer != "" {
+				layers = append(layers, e.Layer)
+			}
 		}
 	}
 
@@ -304,7 +353,7 @@ func After(talos, contract string) []Item {
 	}
 
 	return []Item{{
-		ID: ContractID(runs.Minor()),
+		ID: ContractID(runs.Minor()), Layers: layers,
 		Message: fmt.Sprintf("raise configGeneration.versionContract from %s to v1.%d: the config is written in a form that %s deprecated",
 			contract, runs.Minor(), strings.Join(deprecated, " and ")),
 	}}
