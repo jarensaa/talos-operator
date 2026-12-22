@@ -284,6 +284,21 @@ groups:
             the Kubernetes API. Defragment it if most of it is free space, and find out what
             fills it if not.
 
+      - alert: TalosEtcdBackupOverdue
+        expr: >-
+          max by (namespace, taloscluster, reason) (
+            talos_operator_cluster_condition{condition="BackupCurrent", status!="True"}
+          ) == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: etcd of {{ $labels.taloscluster }} is not being backed up.
+          description: >-
+            The operator is to back up etcd of {{ $labels.taloscluster }}, and there is no backup
+            as recent as there should be: {{ $labels.reason }}. The BackupCurrent condition of the
+            TalosCluster says why. Upgrades that need a recent backup do not start meanwhile.
+
       - alert: TalosEtcdFragmented
         expr: >-
           max by (namespace, taloscluster, reason) (

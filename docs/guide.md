@@ -623,13 +623,50 @@ A gate that stays closed is bounded like every other wait. Before a node it ends
 
 ### Backups
 
-An etcd backup is the only way back if an upgrade costs you the control plane. The operator doesn't take one: that stays with whatever you use today. It can refuse to start an upgrade without a recent one:
+An etcd backup is the only way back if an upgrade costs you the control plane. The operator can take them, and can refuse to start an upgrade without a recent one. Each works without the other.
+
+**Taking them.** The operator puts an encrypted snapshot of etcd into an S3 bucket every `interval`:
+
+```yaml
+spec:
+  backup:
+    etcd:
+      interval: 6h
+      recipients: ["age1pq1…"]        # the public key
+      s3:
+        endpoint: https://s3.example.com
+        bucket: etcd
+        prefix: clusters/             # optional
+        pathStyle: true               # for Ceph, MinIO and most others that aren't Amazon's
+        credentialsSecret: etcd-bucket
+```
+
+1. *Make a key* with [age](https://github.com/FiloSottile/age) 1.3 or later: `age-keygen -pq -o etcd-backup.key`. It prints the public key, which goes into `recipients`. Only these post-quantum keys are accepted. **Keep the file outside the cluster, somewhere you will still have it when the cluster is gone**: without it the backups can't be opened, and the operator can't tell you that you lost it. You can list several keys, and any one of them opens a backup.
+2. *Make the bucket*, with a lifecycle rule that deletes old objects and one that aborts unfinished multipart uploads. The operator deletes nothing.
+3. *Make a Secret* in the TalosCluster's namespace with `accessKeyID` and `secretAccessKey`, and `ca.crt` if the endpoint's certificate isn't publicly trusted. The key needs to put and get objects, nothing else.
+
+Each backup is an object of its own, such as `clusters/my-cluster/etcd-20260102T150405Z.db.age`. It is uploaded only if the snapshot arrived whole. They are taken in Observe mode and while paused too, but not while nodes are being changed. `status.backup` shows the newest and why the last attempt failed, if it did. The `BackupCurrent` condition is `False`, and the alert `TalosEtcdBackupOverdue` fires, once the newest is older than two intervals.
+
+To open one: `age -d -i etcd-backup.key -o etcd.db etcd-20260102T150405Z.db.age`, and `etcdutl snapshot status etcd.db` to look at it. Do that once before you rely on it.
+
+**Waiting for them.** Add this to have upgrades wait for a recent backup:
 
 ```yaml
 spec:
   backup:
     requiredBefore: [TalosUpgrade, KubernetesUpgrade]
-    maxAge: 6h
+    maxAge: 13h
+```
+
+With `etcd` set, that is all: the newest backup the operator took counts. `maxAge` has to be longer than `interval`; two intervals and a bit let one backup fail without holding an upgrade up.
+
+**If the bucket is served from the same cluster**, it is lost with the cluster, and so is every backup in it. Copy the backups out, and have upgrades wait for the copy: name an object where whatever copies them records the time. Do the same if something other than the operator takes your backups:
+
+```yaml
+spec:
+  backup:
+    requiredBefore: [TalosUpgrade, KubernetesUpgrade]
+    maxAge: 13h
     object: { apiVersion: v1, kind: ConfigMap, namespace: backups, name: etcd-offsite }
     takenAt: object.data.takenAt
 ```
@@ -647,12 +684,12 @@ gates:
       verbs: ["get"]
 ```
 
-The check is off until you add `spec.backup`. While upgrades are enabled, the `BackupRequired` condition says whether both kinds wait for a backup, and is `False` if either doesn't.
+The check is off until you add `requiredBefore`. While upgrades are enabled, the `BackupRequired` condition says whether both kinds wait for a backup, and is `False` if either doesn't.
 
 **What to record.** The operator believes the time it reads, so write it as the last step of the job that gets the backup out of the cluster:
 
 - *Look at the copy outside the cluster*, not at the one it was made from. Storage that runs in the cluster is lost with it.
-- *Record when that snapshot was taken*, not when the job ran. A mirror job succeeds just as well when all it finds is yesterday's snapshot. For the same reason a CronJob's `lastSuccessfulTime` is a poor thing to point `takenAt` at.
+- *Record when that snapshot was taken*, not when the job ran. The operator puts the time into the name of each object. A mirror job succeeds just as well when all it finds is yesterday's snapshot. For the same reason a CronJob's `lastSuccessfulTime` is a poor thing to point `takenAt` at.
 - *Check that it is whole*, for example with `etcdutl snapshot status`.
 
 That step can be as small as this, with a ServiceAccount that may write the ConfigMap:
@@ -663,7 +700,7 @@ kubectl -n backups create configmap etcd-offsite --from-literal=takenAt="$TAKEN_
 
 Set `maxAge` a little above the time between two backups plus the time it takes to copy one out. A restore takes the cluster back to the backup, and what was created since is gone from Kubernetes: volumes made since are still on the storage, with nothing that refers to them. Back up often enough that you could live with that.
 
-**Keep outside the cluster**, next to the backups: the cluster's secrets bundle (the Secret `my-cluster-talos-secrets`), and the key the backups are encrypted with. A snapshot holds every Secret of the cluster, so do encrypt it.
+**Keep outside the cluster**, next to the backups: the cluster's secrets bundle (the Secret `my-cluster-talos-secrets`), and the private key the backups are encrypted to. A snapshot holds every Secret of the cluster, so encrypt those you take yourself too.
 
 **Restoring** is done with `talosctl`, following Talos's disaster recovery guide, and not by the operator. Three things to do around it:
 
@@ -856,6 +893,7 @@ The metrics endpoint is HTTPS and asks the Kubernetes API whether the scraper ma
 | `TalosEtcdDatabaseLarge` | critical | An etcd database is over 1.6 GiB, four fifths of the 2 GiB etcd allows unless you told it otherwise. At the quota etcd refuses every write ([Defragmenting etcd](#defragmenting-etcd)). |
 | `TalosCertificateExpired` | critical | A certificate the cluster depends on is past its end. |
 | `TalosCertificateExpiring` | warning | Less than a tenth of a certificate's validity is left ([Certificates](#certificates)). |
+| `TalosEtcdBackupOverdue` | warning | The operator is to back up etcd, and there is no backup younger than two intervals. `BackupCurrent` says why. |
 | `TalosEtcdFragmented` | warning | An etcd database has been due for defragmenting for an hour and the operator has not done it: it is not allowed to, or a gate is closed. |
 | `TalosServiceUnhealthy` | warning | A Talos service of a node has not been running, or has failed its health check, for 15 minutes. |
 | `TalosNodeDiagnostic` | warning | Talos has raised a warning about a node's configuration for 15 minutes, such as two links with overlapping addresses. |
@@ -939,6 +977,7 @@ max by (taloscluster) (talos_operator_cluster_operation_halted)
 | `machine_link_up`, `machine_link_speed_mbps`, `machine_volume_ready` | Each physical link, with the bond it is in and its speed; each of Talos's volumes, with its phase. |
 | `machine_etcd_leader`, `machine_etcd_db_size_bytes`, `machine_etcd_db_size_in_use_bytes` | For a control plane: whether its member leads etcd, the size of its database file, and how much of it holds data. |
 | `cluster_certificate_issued_timestamp_seconds`, `cluster_certificate_expiry_timestamp_seconds` | The validity of each certificate in `status.certificates`. |
+| `cluster_etcd_backup_timestamp_seconds`, `cluster_etcd_backup_size_bytes` | When the newest backup of etcd the operator took was taken, and its size. |
 | `cluster_etcd_defragmented_timestamp_seconds` | When the operator last began to defragment etcd. |
 
 The sizes of the etcd databases are coarse on purpose: the number follows the file once that has moved by a twentieth of its size. A database changes with every write to the cluster, and the operator writes nothing to a cluster that is at rest.

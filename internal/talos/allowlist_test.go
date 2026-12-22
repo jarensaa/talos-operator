@@ -96,6 +96,7 @@ var accessNames = [accessCount]string{
 	accessUpgrade:     "upgrade",
 	accessMembership:  "membership",
 	accessUpkeep:      "upkeep",
+	accessSnapshot:    "snapshot",
 	accessMaintenance: "maintenance",
 }
 
@@ -130,7 +131,8 @@ func names(kinds []access) string {
 	return strings.Join(out, ", ")
 }
 
-// The connections that carry the cluster's credentials: every one but the maintenance connection.
+// The connections that read the cluster besides what they are for: every one but the maintenance
+// connection, which does not carry its credentials, and the snapshot connection.
 var credentialed = []access{accessReadOnly, accessConfig, accessUpgrade, accessMembership, accessUpkeep}
 
 // allowedOn is the specification of the allowlists: every call any connection lets through, and
@@ -212,6 +214,11 @@ var allowedOn = []struct {
 
 	// What the upkeep of etcd is made of. Defragmenting takes a member away for a moment.
 	{"defragmenting etcd", machineapi.MachineService_EtcdDefragment_FullMethodName, &emptypb.Empty{}, []access{accessUpkeep}},
+	// A snapshot changes nothing and holds every Secret of the cluster, so what only reads has no
+	// business with it, and what takes it has no other.
+	{"a snapshot of etcd", machineapi.MachineService_EtcdSnapshot_FullMethodName, &machineapi.EtcdSnapshotRequest{},
+		[]access{accessSnapshot}},
+	{"restoring a snapshot of etcd", machineapi.MachineService_EtcdRecover_FullMethodName, nil, nil},
 	// No connection lists or disarms an alarm of etcd: one that is disarmed without its cause being
 	// gone is one that is hidden (docs/scope.md §12.27).
 	{"listing etcd's alarms", machineapi.MachineService_EtcdAlarmList_FullMethodName, &emptypb.Empty{}, nil},

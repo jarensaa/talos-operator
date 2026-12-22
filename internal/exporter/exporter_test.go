@@ -409,6 +409,7 @@ func TestCollectorExportsWhatTalosSaysAboutANode(t *testing.T) {
 	b.Status.Etcd.Leader, b.Status.Etcd.DBSize, b.Status.Etcd.DBSizeInUse = false, 0, 0
 
 	f.cluster.Status.Maintenance = &talosv1alpha1.MaintenanceStatus{EtcdDefragmentedAt: new(after(time.Hour))}
+	f.cluster.Status.Backup = &talosv1alpha1.BackupStatus{TakenAt: new(after(2 * time.Hour)), Object: "etcd.db.age", Size: 4096}
 
 	got := collect(t, f.objects()...)
 
@@ -426,6 +427,8 @@ func TestCollectorExportsWhatTalosSaysAboutANode(t *testing.T) {
 		of("talos_operator_machine_volume_ready", "machine", "node-a", "volume", "STATE", "phase", "ready"):      1,
 		of("talos_operator_machine_volume_ready", "machine", "node-a", "volume", "EPHEMERAL", "phase", "failed"): 0,
 		of("talos_operator_cluster_etcd_defragmented_timestamp_seconds"):                                         3600,
+		of("talos_operator_cluster_etcd_backup_timestamp_seconds"):                                               7200,
+		of("talos_operator_cluster_etcd_backup_size_bytes"):                                                      4096,
 		// It is still a member of etcd: that is not a fact of the moment.
 		of("talos_operator_machine_etcd_member", "machine", "node-b", "role", "voter"): 1,
 	} {

@@ -278,6 +278,10 @@ func TestProblems(t *testing.T) {
 			r.extra = "backup:\n  requiredBefore: [TalosUpgrade]\n  maxAge: 6h\n" +
 				"  object: {apiVersion: v1, kind: ConfigMap, name: etcd-offsite}\n  takenAt: object.data.takenAt != ''"
 		}), nil, upstream(), "backup: takenAt: the expression is a bool"},
+		{"a backup encrypted to a key with a typo", with(func(r *repository) {
+			r.extra = "backup:\n  etcd:\n    recipients: [age1pq1qqqq]\n" +
+				"    s3: {endpoint: \"https://s3.example.com\", bucket: etcd, credentialsSecret: bucket}"
+		}), nil, upstream(), "backup: etcd: recipients[0] is not a post-quantum public key"},
 		// A config document Talos does not take.
 		{"a config that does not render", with(func(r *repository) {
 			r.patch = "- inline: |\n    apiVersion: v1alpha1\n    kind: NoSuchConfig\n    name: x"

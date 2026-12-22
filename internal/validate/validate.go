@@ -46,6 +46,7 @@ import (
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/adopt"
+	"github.com/jarensaa/talos-operator/internal/backup"
 	"github.com/jarensaa/talos-operator/internal/catalog"
 	"github.com/jarensaa/talos-operator/internal/controller"
 	"github.com/jarensaa/talos-operator/internal/gates"
@@ -488,9 +489,16 @@ func (c *check) policy() {
 		}
 	}
 
-	if backup := c.tc.Spec.Backup; backup != nil {
-		if err := gates.CheckTime(backup.TakenAt); err != nil {
+	if b := c.tc.Spec.Backup; b != nil && b.TakenAt != "" {
+		if err := gates.CheckTime(b.TakenAt); err != nil {
 			c.problem("backup: takenAt: %v", err)
+		}
+	}
+
+	// A key with a typo in it passes the pattern of the CRD.
+	if b := c.tc.Spec.Backup; b.TakesEtcd() {
+		if _, err := backup.Recipients(b.Etcd.Recipients); err != nil {
+			c.problem("backup: etcd: %v", err)
 		}
 	}
 }

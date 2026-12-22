@@ -113,16 +113,30 @@ func (r *TalosClusterReconciler) noBackup(ctx context.Context, tc *talosv1alpha1
 
 	backup := tc.Spec.Backup
 
+	const unknown = "spec.backup asks for a recent backup of etcd, and when the newest was taken is not known: "
+
+	// The CRD asks for it; an object that never passed that validation has no backup recent enough.
+	if backup.MaxAge == nil {
+		return unknown + "maxAge is not set"
+	}
+
+	// Without an object to go by, the backups are the operator's own.
+	if backup.Object == nil {
+		if !backup.TakesEtcd() || tc.Status.Backup == nil || tc.Status.Backup.TakenAt == nil {
+			return "spec.backup asks for a recent backup of etcd, and the operator has taken none yet"
+		}
+
+		return plan.BackupProblem(tc.Status.Backup.TakenAt.Time, backup.MaxAge.Duration, r.now())
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, gateReadTimeout)
 	defer cancel()
-
-	const unknown = "spec.backup asks for a recent backup of etcd, and when the newest was taken is not known: "
 
 	if err := gates.CheckTime(backup.TakenAt); err != nil {
 		return unknown + err.Error()
 	}
 
-	obj, what, why := r.readNamed(ctx, backup.Object)
+	obj, what, why := r.readNamed(ctx, *backup.Object)
 	if why != "" {
 		return unknown + why
 	}

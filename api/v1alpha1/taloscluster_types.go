@@ -347,29 +347,98 @@ type RolloutGate struct {
 // +kubebuilder:validation:Enum=TalosUpgrade;KubernetesUpgrade
 type BackedUpOperation string
 
-// Backup says where whoever backs up etcd records when the newest backup was taken, and how old
-// it may be when an upgrade starts. The operator only reads that; it neither takes a backup nor
-// looks at one. It needs permission to get the object; the chart grants what its gates.rules
-// value lists.
+// Backup is about backups of etcd: those the operator takes, and the upgrades that do not start
+// without a recent one (docs/scope.md §8.5.4). The operator takes them with etcd set. It is told
+// about them with object and takenAt set, by whoever takes them or carries them out of the
+// cluster, and then goes by that alone.
+// +kubebuilder:validation:XValidation:rule="has(self.object) == has(self.takenAt)",message="object and takenAt go together"
+// +kubebuilder:validation:XValidation:rule="has(self.requiredBefore) || has(self.etcd)",message="set etcd, requiredBefore or both"
+// +kubebuilder:validation:XValidation:rule="has(self.requiredBefore) == has(self.maxAge)",message="requiredBefore and maxAge go together"
+// +kubebuilder:validation:XValidation:rule="!has(self.requiredBefore) || has(self.object) || has(self.etcd)",message="requiredBefore needs to know of a backup: set etcd, or object and takenAt"
+// +kubebuilder:validation:XValidation:rule="!has(self.maxAge) || has(self.object) || !has(self.etcd) || duration(self.maxAge) > duration(self.etcd.interval)",message="maxAge must be longer than etcd.interval, or upgrades wait although every backup succeeds"
 type Backup struct {
 	// RequiredBefore lists the operations that do not start without a recent backup. One that has
 	// started is not held up by a backup that gets old meanwhile.
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=2
 	// +listType=set
-	RequiredBefore []BackedUpOperation `json:"requiredBefore"`
+	// +optional
+	RequiredBefore []BackedUpOperation `json:"requiredBefore,omitempty"`
 	// MaxAge is how old the newest backup may be when an operation starts.
 	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="maxAge must be positive"
-	MaxAge metav1.Duration `json:"maxAge"`
+	// +optional
+	MaxAge *metav1.Duration `json:"maxAge,omitempty"`
 	// Object is where the time of the newest backup is recorded, e.g. a ConfigMap written once the
-	// backup was seen to be complete outside the cluster.
-	Object GateObject `json:"object"`
+	// backup was seen to be complete outside the cluster. Without it the newest backup is the
+	// newest one the operator took, wherever its bucket is: a bucket that is served from the
+	// cluster itself is lost with it, so then name the object that says what was copied out. The
+	// operator needs permission to get it; the chart grants what its gates.rules value lists.
+	// +optional
+	Object *GateObject `json:"object,omitempty"`
 	// TakenAt is a CEL expression over the object, as "object", that gives when the newest backup
 	// was taken: a timestamp, or an RFC 3339 string such as object.data.takenAt holds. An object
 	// or a field that is not there, or anything that is not a time, counts as no backup.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
-	TakenAt string `json:"takenAt"`
+	// +optional
+	TakenAt string `json:"takenAt,omitempty"`
+	// Etcd has the operator back up etcd to a bucket, whatever spec.management says: a snapshot
+	// changes nothing on the cluster.
+	// +optional
+	Etcd *EtcdBackup `json:"etcd,omitempty"`
+}
+
+// EtcdBackup is how the operator backs up etcd. Each backup is an object of its own, named
+// <prefix><name of the TalosCluster>/etcd-<time it was taken>.db.age. The operator never deletes
+// one: how long they are kept is a lifecycle rule of the bucket.
+type EtcdBackup struct {
+	// Interval is how long after one backup the next is taken.
+	// +kubebuilder:default="6h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('10m')",message="interval must be at least 10m"
+	// +optional
+	Interval metav1.Duration `json:"interval,omitempty"`
+	// Recipients are the public keys the backups are encrypted to; any one of the private keys
+	// opens them. Only post-quantum keys of age are taken, which begin with age1pq1 (age-keygen -pq
+	// makes one). Keep the private key outside the cluster: the operator never needs it, and a
+	// backup that nobody can open is none.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	// +kubebuilder:validation:items:Pattern=`^age1pq1[02-9ac-hj-np-z]+$`
+	// +kubebuilder:validation:items:MaxLength=4096
+	// +listType=atomic
+	Recipients []string `json:"recipients"`
+	// S3 is the bucket the backups go to.
+	S3 S3Bucket `json:"s3"`
+}
+
+// S3Bucket is a bucket of an S3 API.
+type S3Bucket struct {
+	// Endpoint is the URL of the API, e.g. https://s3.example.com. It names no bucket.
+	// +kubebuilder:validation:Pattern=`^https?://[^/]+/?$`
+	// +kubebuilder:validation:MaxLength=512
+	Endpoint string `json:"endpoint"`
+	// Bucket is its name. The operator does not create it.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`
+	Bucket string `json:"bucket"`
+	// Region the requests are signed for. Most APIs that are not Amazon's take any.
+	// +kubebuilder:default="us-east-1"
+	// +kubebuilder:validation:MinLength=1
+	// +optional
+	Region string `json:"region,omitempty"`
+	// Prefix is put before the name of every object, as it is: end it in a slash for a folder.
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9._/-]*$`
+	// +kubebuilder:validation:MaxLength=256
+	// +optional
+	Prefix string `json:"prefix,omitempty"`
+	// PathStyle puts the bucket into the path of a request instead of its host name, as Ceph and
+	// MinIO usually need it.
+	// +optional
+	PathStyle bool `json:"pathStyle,omitempty"`
+	// CredentialsSecret names a Secret in the TalosCluster's namespace with the keys accessKeyID
+	// and secretAccessKey and, for an endpoint whose certificate the system does not trust, ca.crt.
+	// The key needs to put and get objects, and nothing else.
+	// +kubebuilder:validation:MinLength=1
+	CredentialsSecret string `json:"credentialsSecret"`
 }
 
 // Hook is a Job the operator runs and waits for.
@@ -489,8 +558,8 @@ type TalosClusterSpec struct {
 	// +optional
 	Rollout Rollout `json:"rollout,omitempty"`
 
-	// Backup keeps upgrades from starting without a recent backup of etcd. The operator takes none
-	// itself (docs/scope.md §8.5.4).
+	// Backup has the operator back up etcd, and keeps upgrades from starting without a recent
+	// backup (docs/scope.md §8.5.4).
 	// +optional
 	Backup *Backup `json:"backup,omitempty"`
 
@@ -551,6 +620,29 @@ type MaintenanceStatus struct {
 	// EtcdDefragmentedAt is when etcd was last defragmented by the operator.
 	// +optional
 	EtcdDefragmentedAt *metav1.Time `json:"etcdDefragmentedAt,omitempty"`
+}
+
+// BackupStatus records the backups of etcd the operator takes.
+type BackupStatus struct {
+	// TakenAt is when the newest backup was taken: when its snapshot was begun.
+	// +optional
+	TakenAt *metav1.Time `json:"takenAt,omitempty"`
+	// Object is its name in the bucket, and Size its size there in bytes.
+	// +optional
+	Object string `json:"object,omitempty"`
+	// +optional
+	Size int64 `json:"size,omitempty"`
+	// Failure is why no newer one was taken. It is gone once one is.
+	// +optional
+	Failure *BackupFailure `json:"failure,omitempty"`
+}
+
+// BackupFailure is a backup that failed.
+type BackupFailure struct {
+	At      metav1.Time `json:"at"`
+	Message string      `json:"message"`
+	// Attempts counts the failures since a backup last succeeded.
+	Attempts int32 `json:"attempts"`
 }
 
 // ObservedState is what the operator last observed on the live cluster.
@@ -1069,6 +1161,10 @@ type TalosClusterStatus struct {
 	// +listMapKey=name
 	// +optional
 	Certificates []Certificate `json:"certificates,omitempty"`
+	// Backup records the backups of etcd the operator takes (spec.backup.etcd).
+	// +optional
+	Backup *BackupStatus `json:"backup,omitempty"`
+
 	// Maintenance records the upkeep the operator did.
 	// +optional
 	Maintenance *MaintenanceStatus `json:"maintenance,omitempty"`

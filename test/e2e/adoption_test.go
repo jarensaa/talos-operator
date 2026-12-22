@@ -21,8 +21,10 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -31,6 +33,7 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/siderolabs/talos/pkg/machinery/config"
@@ -51,6 +54,7 @@ import (
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/adopt/bundle"
+	"github.com/jarensaa/talos-operator/internal/backup/backuptest"
 	"github.com/jarensaa/talos-operator/internal/catalog"
 	"github.com/jarensaa/talos-operator/internal/githost/githosttest"
 	"github.com/jarensaa/talos-operator/internal/plan"
@@ -704,6 +708,59 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 	// and rebooted, and comes back on it, one at a time. The operator runs on these very nodes, one
 	// replica on each, so it upgrades the ground it stands on: whichever replica leads loses its
 	// node at some point, and the other finishes what it began.
+	// The backups of etcd (docs/scope.md §8.5.4), of a real etcd, and opened again.
+	It("backs etcd up into a bucket, encrypted, and whole", func(ctx context.Context) {
+		bucket := &backuptest.Server{Bucket: "etcd"}
+		url, ca := serveToNodes(ctx, bucket)
+
+		key, err := age.GenerateHybridIdentity()
+		Expect(err).NotTo(HaveOccurred())
+
+		secret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "etcd-bucket", Namespace: tc.Namespace},
+			Data: map[string][]byte{
+				"accessKeyID": []byte(backuptest.AccessKeyID), "secretAccessKey": []byte("of-this-test-only"), "ca.crt": ca,
+			},
+		}
+		Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) { Expect(k8sClient.Delete(ctx, secret)).To(Succeed()) })
+
+		updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) {
+			tc.Spec.Backup = &talosv1alpha1.Backup{Etcd: &talosv1alpha1.EtcdBackup{
+				Interval: metav1.Duration{Duration: time.Hour}, Recipients: []string{key.Recipient().String()},
+				S3: talosv1alpha1.S3Bucket{
+					Endpoint: url, Bucket: "etcd", Region: "us-east-1", PathStyle: true, CredentialsSecret: secret.Name,
+				},
+			}}
+		})
+		DeferCleanup(func(ctx context.Context) {
+			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Backup = nil })
+		})
+
+		Eventually(func(g Gomega) {
+			refresh(ctx, g)
+
+			current := meta.FindStatusCondition(tc.Status.Conditions, talosv1alpha1.ConditionBackupCurrent)
+			g.Expect(current).NotTo(BeNil())
+			g.Expect(current.Status).To(Equal(metav1.ConditionTrue), "%s, %+v", current.Message, tc.Status.Backup)
+		}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		stored := bucket.Object(tc.Status.Backup.Object)
+		Expect(stored).To(HaveLen(int(tc.Status.Backup.Size)))
+		Expect(bytes.Contains(stored, []byte("/registry/"))).To(BeFalse(), "it is encrypted")
+
+		opened, err := age.Decrypt(bytes.NewReader(stored), key)
+		Expect(err).NotTo(HaveOccurred())
+
+		snapshot, err := io.ReadAll(opened)
+		Expect(err).NotTo(HaveOccurred())
+
+		database, sum := snapshot[:len(snapshot)-sha256.Size], snapshot[len(snapshot)-sha256.Size:]
+		computed := sha256.Sum256(database)
+		Expect(computed[:]).To(Equal(sum), "Talos's own checksum of it")
+		Expect(bytes.Contains(database, []byte("/registry/namespaces/"+tc.Namespace))).To(BeTrue(), "it is the cluster's")
+	}, NodeTimeout(8*time.Minute))
+
 	// Version awareness (docs/scope.md §7.5), against what really exists upstream: the operator
 	// asks from inside the cluster, and the check a repository would run asks from here.
 	It("says which versions exist, and passes the check a repository would run on its resources", func(ctx context.Context) {

@@ -559,6 +559,26 @@ func scenarios() []scenario {
 			}},
 		},
 		{
+			name: "an etcd whose backups fail",
+			change: func(f *fixture) {
+				f.is(talosv1alpha1.ConditionBackupCurrent, metav1.ConditionFalse, talosv1alpha1.ReasonFailed)
+			},
+			fires: []fired{{
+				alert: "TalosEtcdBackupOverdue", severity: "warning", labels: []string{"reason", "Failed"},
+				summary: "etcd of my-cluster is not being backed up.",
+				description: "The operator is to back up etcd of my-cluster, and there is no backup as recent as there should " +
+					"be: Failed. The BackupCurrent condition of the TalosCluster says why. Upgrades that need a recent backup " +
+					"do not start meanwhile.",
+			}},
+		},
+		{
+			name: "an etcd that is backed up",
+			change: func(f *fixture) {
+				f.is(talosv1alpha1.ConditionBackupCurrent, metav1.ConditionTrue, talosv1alpha1.ReasonSucceeded)
+				f.cluster.Status.Backup = &talosv1alpha1.BackupStatus{TakenAt: &epoch, Object: "etcd.db.age", Size: 4096}
+			},
+		},
+		{
 			// It was defragmented within the interval, and is again when the interval has passed.
 			name: "a fragmented etcd that waits for its interval",
 			change: func(f *fixture) {

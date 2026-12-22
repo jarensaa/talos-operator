@@ -58,8 +58,8 @@ var _ = Describe("An upgrade that needs a recent backup", func() {
 			tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled
 			tc.Spec.Backup = &talosv1alpha1.Backup{
 				RequiredBefore: before,
-				MaxAge:         metav1.Duration{Duration: maxAge},
-				Object:         talosv1alpha1.GateObject{APIVersion: "v1", Kind: "ConfigMap", Namespace: h.ns, Name: "etcd-offsite"},
+				MaxAge:         &metav1.Duration{Duration: maxAge},
+				Object:         &talosv1alpha1.GateObject{APIVersion: "v1", Kind: "ConfigMap", Namespace: h.ns, Name: "etcd-offsite"},
 				TakenAt:        "object.data.takenAt",
 			}
 		}
@@ -170,8 +170,12 @@ var _ = Describe("An upgrade that needs a recent backup", func() {
 
 	It("is refused by the API server when it could never be met", func() {
 		for _, spoil := range []func(*talosv1alpha1.Backup){
-			func(b *talosv1alpha1.Backup) { b.MaxAge = metav1.Duration{} },
+			func(b *talosv1alpha1.Backup) { b.MaxAge = &metav1.Duration{} },
+			func(b *talosv1alpha1.Backup) { b.MaxAge = nil },
 			func(b *talosv1alpha1.Backup) { b.RequiredBefore = nil },
+			func(b *talosv1alpha1.Backup) { b.RequiredBefore, b.MaxAge = nil, nil },
+			func(b *talosv1alpha1.Backup) { b.TakenAt = "" },
+			func(b *talosv1alpha1.Backup) { b.Object, b.TakenAt = nil, "" },
 			func(b *talosv1alpha1.Backup) { b.RequiredBefore = []talosv1alpha1.BackedUpOperation{"ConfigRollout"} },
 		} {
 			tc := h.tc.DeepCopy()

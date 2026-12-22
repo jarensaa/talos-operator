@@ -64,6 +64,9 @@ const (
 	// wait for a recent backup of etcd (docs/scope.md §8.5.4). It is about what the spec asks for:
 	// that no recent backup is known is said by RolloutBlocked, when an upgrade is due.
 	ConditionBackupRequired = "BackupRequired"
+	// ConditionBackupCurrent reports whether the backups of etcd the operator takes succeed: that
+	// the newest is no older than two intervals (docs/scope.md §8.5.4).
+	ConditionBackupCurrent = "BackupCurrent"
 	// ConditionMigrationsPending: the Talos the cluster runs asks for a change that was not made.
 	// Nothing is wrong yet; a later release drops what it replaces.
 	ConditionMigrationsPending = "MigrationsPending"
@@ -168,6 +171,8 @@ const (
 	ReasonAwaitingKubernetesUpgrade = "AwaitingKubernetesUpgrade"
 	// ReasonOutsideWindow: no maintenance window is open (docs/scope.md §6.4).
 	ReasonOutsideWindow = "OutsideWindow"
+	// ReasonOverdue: the newest backup of etcd is too old. Failed says why, when that is known.
+	ReasonOverdue = "Overdue"
 	// Reasons of BackupRequired.
 	ReasonRequired    = "Required"
 	ReasonNotRequired = "NotRequired"

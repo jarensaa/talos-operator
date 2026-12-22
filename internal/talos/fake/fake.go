@@ -21,8 +21,10 @@ limitations under the License.
 package fake
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/netip"
 	"slices"
 	"strings"
@@ -68,6 +70,7 @@ const (
 	MethodMaintenanceApply = "MaintenanceApply"
 	// What the upkeep of etcd sends, and what is read of a node's health and logs.
 	MethodEtcdDefragment = "EtcdDefragment"
+	MethodEtcdSnapshot   = "EtcdSnapshot"
 	MethodNodeHealth     = "NodeHealth"
 	MethodLogs           = "Logs"
 	// What is read of a node's firmware.
@@ -101,6 +104,7 @@ var methodReads = map[string]bool{
 	MethodEtcdStatus:              true,
 	MethodSecurity:                true,
 	MethodSecureBootDB:            true,
+	MethodEtcdSnapshot:            true,
 	MethodHealthCheck:             true,
 	MethodKubernetesUpgradeChecks: true,
 	MethodMaintenanceProbe:        true,
@@ -193,6 +197,8 @@ type Node struct {
 	// firmware trusts to boot.
 	SecureBoot   bool
 	SecureBootDB talos.SecureBootDB
+	// Snapshot is what the node answers a request for a snapshot of etcd with.
+	Snapshot []byte
 	// SELinuxEnforcing is whether the node's kernel enforces the SELinux policy.
 	SELinuxEnforcing bool
 	// Maintenance is true for a machine that has no config and waits for one: it answers nobody
@@ -971,6 +977,21 @@ func (r *reader) Dmesg(ctx context.Context, node netip.Addr) ([]byte, error) {
 	return r.Logs(ctx, node, "dmesg", 0)
 }
 
+// Snapshotter returns a talos.Snapshotter backed by the scenario.
+func (s *Scenario) Snapshotter() talos.Snapshotter { return &snapshotter{s} }
+
+type snapshotter struct{ s *Scenario }
+
+// EtcdSnapshot implements talos.Snapshotter: it streams the node's Snapshot.
+func (c *snapshotter) EtcdSnapshot(ctx context.Context, node netip.Addr) (io.ReadCloser, error) {
+	n, err := c.s.record(ctx, Call{Method: MethodEtcdSnapshot, Node: node})
+	if err != nil {
+		return nil, err
+	}
+
+	return io.NopCloser(bytes.NewReader(n.Snapshot)), nil
+}
+
 // Keeper returns a talos.Keeper backed by the scenario.
 func (s *Scenario) Keeper() talos.Keeper { return &keeper{forfeiter{reader{s: s}}} }
 
@@ -1049,6 +1070,7 @@ const (
 	upgraderClient
 	removerClient
 	keeperClient
+	snapshotterClient
 )
 
 // ask records that a client of a kind was asked for.
@@ -1120,6 +1142,16 @@ func (f *Factory) Keeper(_ context.Context, t talos.Target) (talos.Keeper, error
 
 // KeeperTargets returns the targets a Keeper was requested for.
 func (f *Factory) KeeperTargets() []talos.Target { return f.askedFor(keeperClient) }
+
+// Snapshotter implements target.ClientFactory.
+func (f *Factory) Snapshotter(_ context.Context, t talos.Target) (talos.Snapshotter, error) {
+	f.ask(snapshotterClient, t)
+
+	return f.Scenario.Snapshotter(), nil
+}
+
+// SnapshotterTargets returns the targets a Snapshotter was requested for.
+func (f *Factory) SnapshotterTargets() []talos.Target { return f.askedFor(snapshotterClient) }
 
 // Maintenance implements target.ClientFactory.
 func (f *Factory) Maintenance(_ context.Context, addr netip.Addr) (talos.Maintenance, error) {
