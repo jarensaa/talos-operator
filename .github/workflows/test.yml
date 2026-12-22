@@ -273,6 +273,8 @@ jobs:
         if: env.RELEASE_VERSION != ''
 
       # The chart's default image tag is "v" + appVersion, so chart and image always match.
+      # Helm uploads the manifest and then tags it, and ghcr.io sometimes does not yet find what it was
+      # just sent ('failed to perform "Tag" on destination: not found'). Pushing again is harmless.
       - name: Package and push chart
         if: env.RELEASE_VERSION != ''
         env:
@@ -280,7 +282,17 @@ jobs:
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
           helm package charts/talos-operator --version "$RELEASE_VERSION" --app-version "$RELEASE_VERSION" -d dist/
-          helm push "dist/talos-operator-${RELEASE_VERSION}.tgz" "$CHART_REPO"
+          for attempt in 1 2 3 4 5; do
+            if helm push "dist/talos-operator-${RELEASE_VERSION}.tgz" "$CHART_REPO"; then
+              exit 0
+            fi
+            if (( attempt < 5 )); then
+              echo "::warning::Pushing the chart failed (attempt $attempt of 5)."
+              sleep $(( attempt * 10 ))
+            fi
+          done
+          echo '::error::The chart was not pushed.'
+          exit 1
 
       # semantic-release wrote the notes; this adds what was published and attaches the chart. The
       # artifacts block is replaced, not repeated, when a rerun publishes again.
