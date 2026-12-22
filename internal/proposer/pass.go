@@ -37,6 +37,7 @@ import (
 	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/plan"
 	"github.com/jarensaa/talos-operator/internal/releases"
+	"github.com/jarensaa/talos-operator/internal/talos"
 )
 
 // The labels of pull requests. An owner's own rules may go by them, to merge patch releases say.
@@ -284,7 +285,7 @@ func (p *pass) changes(ctx context.Context) ([]change, error) {
 		}}, nil
 	}
 
-	var patches, talos, kubernetes []change
+	var patches, forTalos, forKubernetes []change
 
 	if p.written.Spec.Versions == nil {
 		return nil, stopped(talosv1alpha1.ConditionReady, talosv1alpha1.ReasonPreconditionUnmet, "the repository names no versions")
@@ -317,13 +318,13 @@ func (p *pass) changes(ctx context.Context) ([]change, error) {
 		case c.Patch:
 			patches = append(patches, *c)
 		case c.Kind == talosv1alpha1.ProposalTalos:
-			talos = p.asked(*c, p.readiness(c.Kind), "v"+minorOf(c.To))
+			forTalos = p.asked(*c, p.readiness(c.Kind), "v"+minorOf(c.To))
 		default:
-			kubernetes = p.asked(*c, p.readiness(c.Kind), minorOf(c.To))
+			forKubernetes = p.asked(*c, p.readiness(c.Kind), minorOf(c.To))
 		}
 	}
 
-	return slices.Concat(patches, p.after(), talos, kubernetes), nil
+	return slices.Concat(patches, p.after(), forTalos, forKubernetes), nil
 }
 
 func (p *pass) readiness(kind talosv1alpha1.ProposalKind) *talosv1alpha1.ReleaseReadiness {
@@ -368,11 +369,36 @@ func (p *pass) version(ctx context.Context, kind talosv1alpha1.ProposalKind) (*c
 				out.Blocked = "management.upgrades is not Enabled, so nothing would upgrade the cluster"
 			}
 
+			if why := p.unfit(kind, out.To); why != "" {
+				out.Blocked = why
+			}
+
 			return out, nil
 		}
 	}
 
 	return nil, nil //nolint:nilnil // there is none
+}
+
+// unfit says why the cluster, by the versions its nodes run now, cannot be taken to a version, or
+// returns "". The version was chosen by what the repository says, and the cluster may run something
+// else: a node that no TalosMachine names is upgraded by nobody, and holds back what the others
+// could run.
+func (p *pass) unfit(kind talosv1alpha1.ProposalKind, to string) string {
+	running := p.tc.Status.Versions
+	if running == nil || running.Talos == "" || running.Kubernetes == "" {
+		return "the versions the cluster runs were not all read"
+	}
+
+	if kind == talosv1alpha1.ProposalTalos {
+		return talos.UpgradeProblem(running.Talos, to, running.Kubernetes)
+	}
+
+	if why := talos.RunsKubernetes(running.Talos, to); why != "" {
+		return "a node of the cluster runs Talos " + running.Talos + ": " + why
+	}
+
+	return ""
 }
 
 // asked is the upgrade to a minor with the changes that have to come before it, by what the

@@ -281,6 +281,48 @@ var _ = Describe("Talos upgrade", func() {
 		Expect(h.blocked()).To(BeNil())
 	})
 
+	Describe("the Kubernetes the cluster runs", func() {
+		kubelet := func(version string) {
+			GinkgoHelper()
+
+			kube := &corev1.Node{}
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: rolloutNodes[2].node}, kube)).To(Succeed())
+			kube.Status.NodeInfo.KubeletVersion = version
+			Expect(k8sClient.Status().Update(ctx, kube)).To(Succeed())
+		}
+
+		refused := func(reason, message string) {
+			GinkgoHelper()
+
+			h.advance(time.Hour)
+			Expect(h.operation()).To(BeNil())
+			Expect(upToDate().Reason).To(Equal(reason))
+			Expect(upToDate().Message).To(ContainSubstring(message))
+			Expect(h.scenario.CallsFor(fake.MethodImagePull)).To(BeEmpty())
+		}
+
+		It("refuses a Talos that does not run the oldest kubelet, whatever the spec asks for", func() {
+			kubelet("v1.31.4")
+			upgradeTo(newerTalosVersion)
+			refused(talosv1alpha1.ReasonIncompatible, "does not support Kubernetes 1.31.4, which the cluster runs")
+		})
+
+		It("refuses a Talos that does not run the newest of it", func() {
+			kubelet("v1.99.0")
+			upgradeTo(newerTalosVersion)
+			refused(talosv1alpha1.ReasonIncompatible, "does not support Kubernetes 1.99.0, which the cluster runs")
+		})
+
+		It("refuses while the version of one kubelet is not known", func() {
+			kubelet("")
+			upgradeTo(newerTalosVersion)
+			refused(plan.BlockUnverified, "which Kubernetes every node runs was not read")
+
+			kubelet("v" + kubernetesVersion)
+			h.runUntil("a node is asked to pull", func() bool { return len(h.scenario.CallsFor(fake.MethodImagePull)) > 0 })
+		})
+	})
+
 	It("refuses an installer that does not exist before a node is asked to pull it, and only when that is certain", func() {
 		source := upstream()
 		h.reconciler.Catalog = source

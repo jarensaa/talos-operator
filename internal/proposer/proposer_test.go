@@ -232,6 +232,11 @@ func (w *world) atRest(readiness *talosv1alpha1.Readiness) {
 		tc.Status.Operation = nil
 		tc.Status.Readiness = readiness
 		tc.Status.Conditions = nil
+		tc.Status.Versions = nil
+
+		if tc.Spec.Versions != nil {
+			tc.Status.Versions = &talosv1alpha1.VersionsStatus{Talos: tc.Spec.Versions.Talos, Kubernetes: tc.Spec.Versions.Kubernetes}
+		}
 
 		for _, c := range []string{
 			talosv1alpha1.ConditionHealthy, talosv1alpha1.ConditionVersionsReachable, talosv1alpha1.ConditionTalosUpToDate,
@@ -704,6 +709,66 @@ func TestWhatItWaitsFor(t *testing.T) {
 			w.release("v1.14.9")
 			tc.change(w)
 			w.pass()
+			w.none(tc.waiting)
+		})
+	}
+}
+
+// TestWhatRunsDecides has the repository, and everything the operator looks after, one step ahead of
+// what is lowest in the cluster: a node nobody upgrades. What the repository's versions allow is
+// then not what the cluster can run.
+func TestWhatRunsDecides(t *testing.T) {
+	const ahead = "v1.15.0"
+
+	minor := func(w *world) {
+		w.source.Talos = []string{ahead}
+		w.source.Latest["1.38"] = "1.38.0"
+		w.release(ahead)
+	}
+
+	for title, tc := range map[string]struct {
+		talos, kubernetes string
+		running           *talosv1alpha1.VersionsStatus
+		change            func(w *world)
+		waiting           string // empty when the upgrade is proposed
+		title             string
+	}{
+		"Kubernetes, on a Talos that runs it": {
+			ahead, "1.37.1", &talosv1alpha1.VersionsStatus{Talos: ahead, Kubernetes: "1.37.1"}, minor, "", "Upgrade Kubernetes to 1.38.0",
+		},
+		"Kubernetes, with a node on an older Talos": {
+			ahead, "1.37.1", &talosv1alpha1.VersionsStatus{Talos: "v1.14.2", Kubernetes: "1.37.1"}, minor,
+			"a node of the cluster runs Talos v1.14.2: Talos v1.14.2 does not run Kubernetes 1.38.0", "",
+		},
+		"Kubernetes, with a node that was not read": {
+			ahead, "1.37.1", &talosv1alpha1.VersionsStatus{Kubernetes: "1.37.1"}, minor, "were not all read", "",
+		},
+		"Talos, with a kubelet it does not run": {
+			"v1.14.2", "1.37.1", &talosv1alpha1.VersionsStatus{Talos: "v1.14.2", Kubernetes: "1.32.0"},
+			func(w *world) { w.release(ahead) }, "Talos v1.15.0 does not support Kubernetes 1.32.0, which the cluster runs", "",
+		},
+		"Talos, with nothing known of what runs": {
+			"v1.14.2", "1.37.1", nil, func(w *world) { w.release("v1.14.9") }, "were not all read", "",
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t, strings.NewReplacer("v1.14.2", tc.talos, "1.37.1", tc.kubernetes).Replace(written))
+			tc.change(w)
+
+			readiness := ready("v1.15")
+			readiness.Kubernetes = &talosv1alpha1.ReleaseReadiness{Minor: "1.38", State: talosv1alpha1.ReadinessReady}
+			w.atRest(readiness)
+			w.cluster(func(c *talosv1alpha1.TalosCluster) { c.Status.Versions = tc.running })
+			w.pass()
+
+			if tc.waiting == "" {
+				w.one(tc.title)
+
+				return
+			}
+
 			w.none(tc.waiting)
 		})
 	}
