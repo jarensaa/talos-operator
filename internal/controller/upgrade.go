@@ -171,6 +171,13 @@ func (r *TalosClusterReconciler) planUpgrade(ctx context.Context, tc *talosv1alp
 	settings := plan.UpgradeSettings{Skipped: holds.Skipped, Aborted: holds.Aborted, Policy: obs.policy}
 	result := plan.PlanUpgrade(planned, settings, passOf(obs))
 
+	// What the releases on the way ask of the machines that are due. It asks nobody anything, so it
+	// is worked out whether or not something else stands in the way.
+	if len(result.Pending) > 0 {
+		settings.Release = releasePreflight(ctx, tc, f, result.Pending)
+		result = plan.PlanUpgrade(planned, settings, passOf(obs))
+	}
+
 	// Nothing else stands in the way: now, and only now, every machine of the plan is asked
 	// whether it would boot what it is about to be given. The planner decides again with the
 	// answers, and one machine that would not refuses the upgrade of all of them.

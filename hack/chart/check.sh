@@ -15,7 +15,12 @@ crds() {
       .metadata.name + " " + (.metadata.annotations."helm.sh/resource-policy" // "-")'
 }
 
-want=$(ls "$generated"/*.yaml | wc -l | tr -d ' ')
+all=$(ls "$generated"/*.yaml | wc -l | tr -d ' ')
+# The kind of the proposer comes with the proposer.
+want=$((all - 1))
+
+flux=(--set flux.enabled=true --set flux.kustomization.name=home --set flux.gitRepository.name=infrastructure
+  --set flux.github.keySecret.name=github-app)
 [ "$want" -gt 0 ] || fail "no generated CRDs in $generated"
 
 [ ! -d "$chart/crds" ] || fail "$chart/crds exists: Helm never upgrades CRDs it finds there"
@@ -24,6 +29,9 @@ rendered=$(crds)
 [ "$(echo "$rendered" | wc -l | tr -d ' ')" = "$want" ] || fail "expected $want CRDs, rendered: $rendered"
 ! echo "$rendered" | grep -qv ' keep$' || fail "every CRD must be kept on uninstall by default: $rendered"
 
+! grep -q talosproposers <<<"$rendered" || fail "the TalosProposer kind is installed without the proposer"
+[ "$(crds "${flux[@]}" | wc -l | tr -d ' ')" = "$all" ] || fail "flux.enabled must install the TalosProposer kind"
+
 [ -z "$(crds --set crds.enabled=false)" ] || fail "crds.enabled=false must leave the CRDs out"
 ! crds --set crds.keep=false | grep -q ' keep$' || fail "crds.keep=false must drop the keep policy"
 
@@ -31,7 +39,7 @@ rendered=$(crds)
 for file in "$generated"/*.yaml; do
   name=$(yq '.metadata.name' "$file")
   diff <(yq -o json -I0 'sort_keys(..)' "$file") \
-    <(helm template talos-operator "$chart" --set crds.keep=false |
+    <(helm template talos-operator "$chart" --set crds.keep=false "${flux[@]}" |
       yq -o json -I0 "select(.kind == \"CustomResourceDefinition\" and .metadata.name == \"$name\") | sort_keys(..)") \
     >/dev/null || fail "the rendered CRD $name differs from $file"
 done
@@ -71,6 +79,29 @@ done
 grep -qx talos-operator-gates <<<"$gated" || fail "gates.rules must be bound to the operator"
 [ "$(rules talos-operator-gates --set "$gate")" = '[{"apiGroups":["ceph.rook.io"],"resources":["cephclusters"],"verbs":["get"]}]' ] ||
   fail "gates.rules must become the rules of the gates ClusterRole"
+
+# The proposer (docs/scope.md §16.2): none of it unless it is asked for, and then with rights of its
+# own: to read, by name where it is not the operator's kinds, and to write its own status.
+of_proposer() {
+  helm template talos-operator "$chart" --namespace talos-operator "$@" |
+    yq -N 'select((.metadata.name // "") | test("proposer")) | .kind + " " + .metadata.name' | sort
+}
+
+[ -z "$(of_proposer)" ] || fail "the proposer is installed without flux.enabled: $(of_proposer)"
+! helm template talos-operator "$chart" --set flux.enabled=true >/dev/null 2>&1 || fail "flux.enabled needs names and a key"
+
+proposing=$(helm template talos-operator "$chart" --namespace talos-operator "${flux[@]}")
+allowed=$(yq -o json -I0 'select((.kind == "Role" or .kind == "ClusterRole") and (.metadata.name | test("proposer"))) |
+  .metadata.namespace + " " + (.rules[] | (.resources | join(",")) + " " + ((.resourceNames // []) | join(",")) + " " + (.verbs | join(",")))' \
+  <<<"$proposing" | tr -d '"' | sort)
+[ "$allowed" = "flux-system gitrepositories infrastructure get
+flux-system kustomizations home get
+talos-operator talosclusters,talosmachinepools,talosmachines,talosmachineconfigs,talosproposers  get,list,watch
+talos-operator talosproposers/status  patch" ] || fail "the proposer's rights are not what they should be: $allowed"
+
+# The operator's Service, budget and anti-affinity go by labels the proposer's pod must not have.
+[ "$(yq -N 'select(.kind == "Deployment") | .spec.template.metadata.labels."app.kubernetes.io/name"' <<<"$proposing" | sort -u | wc -l | tr -d ' ')" = 2 ] ||
+  fail "the proposer's pod must not carry the operator's labels"
 
 # The chart as it comes asks nothing outside the cluster: asking upstream is switched on, never off.
 args() {

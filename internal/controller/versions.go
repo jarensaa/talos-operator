@@ -184,7 +184,8 @@ func (r *TalosClusterReconciler) available(ctx context.Context, tc *talosv1alpha
 
 	var problems []string
 
-	tags, err := r.Catalog.TalosVersions(ctx, tc.Spec.ConfigGeneration.Installer.FactoryURL)
+	tags, err := r.Catalog.TalosVersions(ctx, tc.Spec.ConfigGeneration.Installer.FactoryURL,
+		tc.Spec.Versions != nil && tc.Spec.Versions.Channel == talosv1alpha1.ChannelCandidate)
 	if err != nil {
 		problems = append(problems, "Talos releases: "+err.Error())
 	} else {

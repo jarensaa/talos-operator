@@ -127,6 +127,42 @@ gates:
   #   resources: ["cephclusters"]
   #   verbs: ["get"]
 
+# Pull requests from the cluster (docs/guide.md, "Pull requests from the cluster"). For a cluster
+# whose resources Flux applies from a repository on GitHub: a second Deployment, the proposer, opens
+# a pull request for the next thing the cluster needs changed in its files: a version, or what a
+# release asks for before or after it. It never merges, and changes nothing in the cluster. Off by
+# default, and then none of it is installed, the TalosProposer kind included.
+#
+# It asks GitHub, and the services versionSources names, whatever versionSources.enabled says.
+flux:
+  enabled: false
+  # The Flux Kustomization that applies the TalosCluster, and the GitRepository it applies. The
+  # proposer may read these two and no others.
+  kustomization:
+    name: ""
+    namespace: flux-system
+  gitRepository:
+    name: ""
+    namespace: flux-system
+  github:
+    # The Secret in the release's namespace with the private key of the GitHub App.
+    keySecret:
+      name: ""
+      key: private-key.pem
+      # The key in it with the certificate authority of a GitHub Enterprise Server, if that has one
+      # of its own.
+      caKey: ""
+  extraArgs: []
+  # For example HTTPS_PROXY.
+  extraEnv: []
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
 crds:
   # The CustomResourceDefinitions are part of the release, so `helm upgrade` upgrades them
   # (docs/scope.md §12.15). Disable only if they are installed some other way.

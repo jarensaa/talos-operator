@@ -32,6 +32,7 @@ import (
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/plan"
+	"github.com/jarensaa/talos-operator/internal/releases"
 	"github.com/jarensaa/talos-operator/internal/render"
 	"github.com/jarensaa/talos-operator/internal/talos"
 )
@@ -199,6 +200,8 @@ func (r *TalosClusterReconciler) planKubernetes(ctx context.Context, tc *talosv1
 
 	if hop := plan.HopOf(planned, settings.Releases); hop.Due() {
 		settings.Problems, settings.Unchecked = r.checkKubernetes(ctx, obs, hop)
+		settings.Release = releaseBlocks(releases.Before(releases.Kubernetes, hop.From, hop.Version, acknowledged(tc),
+			f.releaseMachines(ctx, nil)))
 	}
 
 	result := plan.PlanKubernetes(planned, settings, passOf(obs))

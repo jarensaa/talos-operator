@@ -74,8 +74,9 @@ var errRedirect = errors.New("refusing a redirect")
 // Source answers what exists upstream.
 type Source interface {
 	// TalosVersions lists the Talos releases the Image Factory at factoryURL builds, as tags
-	// (v1.14.2), oldest first.
-	TalosVersions(ctx context.Context, factoryURL string) ([]string, error)
+	// (v1.14.2), oldest first. Release candidates (v1.15.0-rc.0) are among them only when candidates
+	// is set, which is for a cluster that asks for them (versions.channel).
+	TalosVersions(ctx context.Context, factoryURL string, candidates bool) ([]string, error)
 	// Installer checks that Image Factory has a schematic, has every extension the schematic
 	// names for a Talos version, and builds the installer: the image an upgrade pulls, which is
 	// the one with a signed boot image when secureBoot is set. ErrNotFound means it certainly
@@ -241,7 +242,7 @@ func (h *HTTP) once(
 }
 
 // TalosVersions implements Source (Image Factory: GET /versions).
-func (h *HTTP) TalosVersions(ctx context.Context, factoryURL string) ([]string, error) {
+func (h *HTTP) TalosVersions(ctx context.Context, factoryURL string, candidates bool) ([]string, error) {
 	target, err := endpoint(factoryURL, "versions")
 	if err != nil {
 		return nil, err
@@ -257,12 +258,11 @@ func (h *HTTP) TalosVersions(ctx context.Context, factoryURL string) ([]string, 
 		return nil, fmt.Errorf("%s: the answer is not a list of versions", target)
 	}
 
-	// Only what is a release: no "latest", and no pre-releases, which nobody is upgraded to
-	// without asking for them by name.
+	// Only what is a release: no "latest", and no alphas and betas.
 	releases := make([]string, 0, len(listed))
 
 	for _, tag := range listed {
-		if v, err := version.ParseSemantic(tag); err == nil && v.PreRelease() == "" && strings.HasPrefix(tag, "v") {
+		if v, err := version.ParseSemantic(tag); err == nil && strings.HasPrefix(tag, "v") && offered(v.PreRelease(), candidates) {
 			releases = append(releases, tag)
 		}
 	}
@@ -526,4 +526,9 @@ func (h *HTTP) KubernetesLatest(ctx context.Context, minor string) (string, erro
 	}
 
 	return strings.TrimPrefix(tag, "v"), nil
+}
+
+// offered says whether a release with that pre-release part is one to upgrade to.
+func offered(preRelease string, candidates bool) bool {
+	return preRelease == "" || candidates && strings.HasPrefix(preRelease, "rc.")
 }

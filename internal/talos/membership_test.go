@@ -175,7 +175,8 @@ func TestRemoverSendsTheResetOfARemovalAndNothingElse(t *testing.T) {
 }
 
 const (
-	candidateUUID = "aaaaaaaa-bbbb-4ccc-8ddd-000000000009"
+	candidateUUID    = "aaaaaaaa-bbbb-4ccc-8ddd-000000000009"
+	candidateVersion = "v1.14.2"
 	// selector is the install disk selector the operator's own rendering produces.
 	installConfig = "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: factory.example.com/installer:v1.14.2\n" +
 		"provisioning:\n  diskSelector:\n    match: %s\n"
@@ -195,6 +196,10 @@ func candidate(t *testing.T, disks ...string) (*testAPI, *machineryMaintenance) 
 	info := hardware.NewSystemInformation(hardware.SystemInformationID)
 	info.TypedSpec().UUID = candidateUUID
 	create(t, api, info)
+
+	runs := runtime.NewVersion()
+	runs.TypedSpec().Version = candidateVersion
+	create(t, api, runs)
 
 	for _, name := range disks {
 		disk := block.NewDisk(block.NamespaceName, name)
@@ -218,7 +223,7 @@ func TestMaintenanceReadsTheMachineAndHandsItItsConfig(t *testing.T) {
 	ctx := context.Background()
 
 	got, err := m.Probe(ctx)
-	if err != nil || got != (Candidate{Stage: StageMaintenance, UUID: candidateUUID}) {
+	if err != nil || got != (Candidate{Stage: StageMaintenance, UUID: candidateUUID, Version: candidateVersion}) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 

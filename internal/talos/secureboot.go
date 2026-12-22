@@ -205,15 +205,25 @@ func SecureBootTrustProblem(db SecureBootDB, signer *x509.Certificate, factoryUR
 		certificateName(signer), CertificateFingerprint(signer), db.holds(), strings.TrimSuffix(factoryURL, "/"))
 }
 
-// SecureBoot implements Reader. Talos reports Secure Boot as on only while the firmware enforces
+// Security is what a node enforces.
+type Security struct {
+	// SecureBoot is whether its firmware enforces Secure Boot, and SELinuxEnforcing whether its
+	// kernel enforces the SELinux policy.
+	SecureBoot, SELinuxEnforcing bool
+}
+
+// Security implements Reader. Talos reports Secure Boot as on only while the firmware enforces
 // it: not in setup mode (controllers/runtime/security_state.go:97 in Talos v1.14).
-func (r *machineryReader) SecureBoot(ctx context.Context, node netip.Addr) (bool, error) {
+func (r *machineryReader) Security(ctx context.Context, node netip.Addr) (Security, error) {
 	res, err := cosiGet[*runtime.SecurityState](r, ctx, node, "security state", runtime.SecurityStateID)
 	if err != nil {
-		return false, err
+		return Security{}, err
 	}
 
-	return res.TypedSpec().SecureBoot, nil
+	return Security{
+		SecureBoot:       res.TypedSpec().SecureBoot,
+		SELinuxEnforcing: res.TypedSpec().SELinuxState == runtime.SELinuxStateEnforcing,
+	}, nil
 }
 
 // SecureBootDB implements Reader.

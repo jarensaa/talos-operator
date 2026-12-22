@@ -17,6 +17,8 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"strings"
+
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -102,17 +104,35 @@ type Observability struct {
 	// localhost, and with this they listen on every interface. It is a config change, rolled out
 	// like any other, and a layer of the spec that sets the same argument wins over it.
 	//
-	// etcd's metrics are not part of it: etcd takes a changed argument only when it is
-	// restarted, which a rollout does not do (docs/scope.md §14.2).
+	// etcd's metrics are not part of it: before Talos 1.15, etcd takes a changed argument only
+	// when its node reboots (docs/scope.md §14.2).
 	// +kubebuilder:default=Disabled
 	// +optional
 	ControlPlaneMetrics CapabilityState `json:"controlPlaneMetrics,omitempty"`
 }
 
+// ReleaseChannel says which releases of Talos a cluster is taken to.
+// +kubebuilder:validation:Enum=Stable;Candidate
+type ReleaseChannel string
+
+const (
+	// ChannelStable is final releases only.
+	ChannelStable ReleaseChannel = "Stable"
+	// ChannelCandidate is release candidates too, until the release they are for is out.
+	ChannelCandidate ReleaseChannel = "Candidate"
+)
+
 // Versions declares the desired Talos and Kubernetes versions.
+// +kubebuilder:validation:XValidation:rule="!has(self.talos) || !self.talos.contains('-') || (has(self.channel) && self.channel == 'Candidate')",message="a release candidate of Talos needs channel: Candidate"
 type Versions struct {
-	// Talos version, e.g. v1.14.2.
-	// +kubebuilder:validation:Pattern=`^v\d+\.\d+\.\d+$`
+	// Channel says which releases of Talos may be asked for, and are offered: Stable, final
+	// releases only, which is what an empty channel means, or Candidate, release candidates too. Kubernetes has no channel: only its
+	// final releases are supported.
+	// +optional
+	Channel ReleaseChannel `json:"channel,omitempty"`
+
+	// Talos version, e.g. v1.14.2. A release candidate, e.g. v1.15.0-rc.0, needs channel Candidate.
+	// +kubebuilder:validation:Pattern=`^v\d+\.\d+\.\d+(-rc\.\d+)?$`
 	// +optional
 	Talos string `json:"talos,omitempty"`
 
@@ -120,6 +140,26 @@ type Versions struct {
 	// +kubebuilder:validation:Pattern=`^\d+\.\d+\.\d+$`
 	// +optional
 	Kubernetes string `json:"kubernetes,omitempty"`
+
+	// Acknowledged lists what somebody looked at before an upgrade to a new minor, by the names
+	// status.readiness has for it, such as talos-1.15/ipvs. It is what the release notes ask of a
+	// cluster and the operator cannot tell by itself, and an upgrade waits until all of it is
+	// listed (docs/scope.md §15.3).
+	// +kubebuilder:validation:MaxItems=256
+	// +kubebuilder:validation:items:Pattern=`^(talos|kubernetes)-\d+\.\d+/[a-z0-9][a-z0-9.-]*$`
+	// +kubebuilder:validation:items:MaxLength=128
+	// +listType=set
+	// +optional
+	Acknowledged []string `json:"acknowledged,omitempty"`
+}
+
+// ChannelProblem says why the Talos version is not one of the channel, or returns "".
+func (v Versions) ChannelProblem() string {
+	if !strings.Contains(v.Talos, "-") || v.Channel == ChannelCandidate {
+		return ""
+	}
+
+	return v.Talos + " is a release candidate, which needs versions.channel: Candidate"
 }
 
 // Installer identifies the Image Factory installer used for installs and upgrades.
@@ -229,6 +269,13 @@ type Rollout struct {
 	// 10m. A node that is not drained in time halts the upgrade and stays cordoned.
 	// +optional
 	DrainTimeout *metav1.Duration `json:"drainTimeout,omitempty"`
+
+	// MigrationDelay is how long after the last node came to a new Talos minor the config is kept
+	// in the form of the one before. A node can go back to its previous system as long as it does.
+	// Defaults to 24h; 0s waits for nothing (docs/scope.md §15.3).
+	// +optional
+	MigrationDelay *metav1.Duration `json:"migrationDelay,omitempty"`
+
 	// MaintenanceWindows are the times at which an operation may start, and may begin another node
 	// (docs/scope.md §6.4). With none, any time is allowed. A node that is being changed when a
 	// window closes is finished.
@@ -609,6 +656,86 @@ type VersionsStatus struct {
 	Available *AvailableVersions `json:"available,omitempty"`
 }
 
+// Readiness is what the release records say of the cluster (docs/scope.md §15). It allows nothing:
+// an upgrade asks again when it starts.
+type Readiness struct {
+	// TalosMinor is the oldest Talos minor among the nodes, e.g. v1.15, and TalosMinorSince when the
+	// last node came to it. That is empty when the operator did not see it happen.
+	// +optional
+	TalosMinor string `json:"talosMinor,omitempty"`
+	// +optional
+	TalosMinorSince *metav1.Time `json:"talosMinorSince,omitempty"`
+	// Talos is what stands before the next Talos minor this operator supports. Empty when the
+	// cluster runs the newest, or its versions were not read.
+	// +optional
+	Talos *ReleaseReadiness `json:"talos,omitempty"`
+	// Kubernetes is what stands before the next Kubernetes minor. Empty when the cluster's Talos
+	// runs none that is newer.
+	// +optional
+	Kubernetes *ReleaseReadiness `json:"kubernetes,omitempty"`
+	// Migrations are the changes that the Talos the cluster runs asks for, and that were not made.
+	// +listType=map
+	// +listMapKey=id
+	// +optional
+	Migrations []Migration `json:"migrations,omitempty"`
+}
+
+// ReadinessState sums up what stands before an upgrade.
+type ReadinessState string
+
+const (
+	// ReadinessReady: nothing does.
+	ReadinessReady ReadinessState = "Ready"
+	// ReadinessAcknowledge: only what somebody has to look at.
+	ReadinessAcknowledge ReadinessState = "AcknowledgementRequired"
+	// ReadinessUnknown: something was not read.
+	ReadinessUnknown ReadinessState = "Unknown"
+	// ReadinessActionRequired: something has to be changed first.
+	ReadinessActionRequired ReadinessState = "ActionRequired"
+)
+
+// ReleaseReadiness is what stands before an upgrade to a minor.
+type ReleaseReadiness struct {
+	// Minor is the minor it is about, e.g. v1.15 of Talos or 1.38 of Kubernetes.
+	Minor string `json:"minor"`
+	// State sums up the rest: ActionRequired while there are findings, Unknown while something was
+	// not read, AcknowledgementRequired while only acknowledgements are missing, else Ready.
+	State ReadinessState `json:"state"`
+	// Findings has to be changed before the upgrade, which is refused until it is.
+	// +optional
+	Findings []ReadinessItem `json:"findings,omitempty"`
+	// Unread could not be told, which refuses the upgrade as well.
+	// +optional
+	Unread []ReadinessItem `json:"unread,omitempty"`
+	// Acknowledge is for a human to look at. The upgrade waits until spec.versions.acknowledged
+	// lists each.
+	// +optional
+	Acknowledge []ReadinessItem `json:"acknowledge,omitempty"`
+}
+
+// ReadinessItem is one thing a release asks for.
+type ReadinessItem struct {
+	// ID names it, e.g. talos-1.15/ipvs.
+	ID string `json:"id"`
+	// Message says what was found and what to do.
+	Message string `json:"message"`
+	// Machines are the machines it is about; empty when it is about the cluster.
+	// +optional
+	Machines []string `json:"machines,omitempty"`
+}
+
+// Migration is a change to make after an upgrade.
+type Migration struct {
+	// ID names it, e.g. talos-1.15/version-contract.
+	ID string `json:"id"`
+	// Message says what to change.
+	Message string `json:"message"`
+	// NotBefore is when it may be rolled out at the earliest (spec.rollout.migrationDelay); empty
+	// when that is now.
+	// +optional
+	NotBefore *metav1.Time `json:"notBefore,omitempty"`
+}
+
 // OperationType is the kind of disruptive operation holding the cluster lock.
 // +kubebuilder:validation:Enum=ConfigRollout;TalosUpgrade;KubernetesUpgrade;AddMachine;RemoveMachine;EtcdDefragment
 type OperationType string
@@ -898,6 +1025,10 @@ type TalosClusterStatus struct {
 	// Versions is what the cluster runs, what exists, and the way to what the spec asks for.
 	// +optional
 	Versions *VersionsStatus `json:"versions,omitempty"`
+	// Readiness is what stands before the next minor of Talos and of Kubernetes, and what is to be
+	// changed after the last.
+	// +optional
+	Readiness *Readiness `json:"readiness,omitempty"`
 	// Certificates lists the certificates the cluster depends on with the end of their validity:
 	// the operator's own client certificate, and the cluster's certificate authorities.
 	// +listType=map

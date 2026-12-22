@@ -172,7 +172,7 @@ func TestUpgradeConnectionRefusesWhatIsNotAnUpgrade(t *testing.T) {
 		t.Fatalf("an upgrade connection must refuse to apply config, got %v", err)
 	}
 
-	if _, err := c.LifecycleClient.Install(ctx, &machineapi.LifecycleServiceInstallRequest{}); status.Code(err) != codes.PermissionDenied {
+	if _, err := c.LifecycleService().Install(ctx, &machineapi.LifecycleServiceInstallRequest{}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("an upgrade connection must refuse a fresh install, got %v", err)
 	}
 
@@ -208,10 +208,13 @@ func TestUpgradeProblem(t *testing.T) {
 		{"a minor release", "v1.13.9", apiVersion, "1.36.0", ""},
 		{"without a known Kubernetes version", older, apiVersion, "", ""},
 		{"a downgrade", apiVersion, older, current, "downgrades are not supported"},
-		{"newer than this operator", apiVersion, "v1.15.0", current, "newer than this operator"},
+		{"newer than this operator", apiVersion, "v1.16.0", current, "newer than this operator"},
 		{"older than supported", "v1.12.4", "v1.12.6", "1.34.0", "older than the minimum"},
 		{"a jump Talos does not allow", "v1.10.5", apiVersion, "1.34.0", "does not upgrade"},
 		{"a Kubernetes the target does not run", older, apiVersion, "1.20.0", "does not support Kubernetes"},
+		{"a release candidate, up", "v1.14.9", "v1.15.0-rc.0", current, ""},
+		{"from a release candidate to its release", "v1.15.0-rc.0", "v1.15.0", current, ""},
+		{"from a release to a candidate of it", "v1.15.0", "v1.15.0-rc.0", current, "downgrades are not supported"},
 		{garbage, older, "latest", current, "unparsable"},
 	}
 

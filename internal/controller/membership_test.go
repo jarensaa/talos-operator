@@ -249,6 +249,33 @@ var _ = Describe("Adding and removing machines", func() {
 		Expect(condition(h.tc, talosv1alpha1.ConditionRolloutBlocked).Message).To(ContainSubstring("sent nothing"))
 	})
 
+	It("does not hand a config to a machine that booted a Talos too old to read it", func() {
+		start(cpA, wOne)
+		waiting(wTwo, func(n *fake.Node) { n.Version.Tag = "v1.13.9" })
+		h.declare(wTwo)
+
+		h.clock = h.clock.Add(time.Minute)
+		h.settle(nil)
+
+		cond := machineCondition(wTwo, talosv1alpha1.ConditionProvisionable)
+		Expect(cond.Reason).To(Equal(talosv1alpha1.ReasonConfigDoesNotFit), cond.Message)
+		Expect(cond.Message).To(ContainSubstring("boot it from an image of Talos v1.14"))
+		Expect(operation()).To(BeEmpty())
+		Expect(mutations()).To(BeZero())
+	})
+
+	It("says so when a machine booted a Talos that does not run the cluster's Kubernetes", func() {
+		tc := &talosv1alpha1.TalosCluster{}
+		tc.Spec.Versions = &talosv1alpha1.Versions{Talos: "v1.15.0", Kubernetes: "1.38.0"}
+		tc.Spec.ConfigGeneration = &talosv1alpha1.ConfigGeneration{VersionContract: "v1.14"}
+
+		// The connection is not asked anything: there is none.
+		problems, err := whoAnswers{found: talos.Candidate{Version: "v1.14.9"}}.fits(ctx, tc, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(problems).To(ConsistOf(SatisfyAll(
+			ContainSubstring("Talos v1.14.9 does not run Kubernetes 1.38.0"), ContainSubstring("boot it from an image of Talos v1.15.0"))))
+	})
+
 	It("does not hand over a config that does not fit the machine", func() {
 		start(cpA, wOne)
 		waiting(wTwo, func(n *fake.Node) {

@@ -63,7 +63,7 @@ func (u *machineryUpgrader) PullKubernetesImage(ctx context.Context, node netip.
 
 // pull fetches an image. The stream reports progress and ends with the image's name.
 func (u *machineryUpgrader) pull(ctx context.Context, node netip.Addr, containerd *common.ContainerdInstance, image string) error {
-	stream, err := u.client.ImageClient.Pull(client.WithNode(ctx, node.String()), &machineapi.ImageServicePullRequest{
+	stream, err := u.client.ImageService().Pull(client.WithNode(ctx, node.String()), &machineapi.ImageServicePullRequest{
 		Containerd: containerd,
 		ImageRef:   image,
 	})
@@ -99,7 +99,7 @@ func (u *machineryUpgrader) pull(ctx context.Context, node netip.Addr, container
 // error of the call (api/machine/lifecycle.proto: "Server SHOULD NOT respond with error, even if
 // the value is non-zero"), so a stream that ends without one did not finish either.
 func (u *machineryUpgrader) Install(ctx context.Context, node netip.Addr, image string) error {
-	stream, err := u.client.LifecycleClient.Upgrade(client.WithNode(ctx, node.String()), &machineapi.LifecycleServiceUpgradeRequest{
+	stream, err := u.client.LifecycleService().Upgrade(client.WithNode(ctx, node.String()), &machineapi.LifecycleServiceUpgradeRequest{
 		Containerd: systemContainerd(),
 		Source:     &machineapi.InstallArtifactsSource{ImageName: image},
 	})

@@ -388,6 +388,46 @@ func TestKubernetesUpgradeChecksReadTheNodes(t *testing.T) {
 	}
 }
 
+// The release records (internal/releases) leave these to go-kubernetes: what an urgent note of a
+// Kubernetes release says was removed, and its checks look for.
+func TestTheRemovedFlagsAreKnown(t *testing.T) {
+	ctx := context.Background()
+	nodes := ClusterInfo{ControlPlanes: []netip.Addr{apiNode}}
+
+	for _, tt := range []struct{ name, from, to, component, flag string }{
+		{"#130161", "1.33.1", "1.34.0", k8s.KubeletID, "--cloud-config=/etc/cloud"},
+		{"#133779", "1.34.1", "1.35.0", k8s.KubeletID, "--pod-infra-container-image=pause"},
+		{"#141741", "1.37.1", "1.38.0", k8s.SchedulerID, "--feature-gates=PodSchedulingReadiness=true"},
+		{"#141789", "1.37.1", "1.38.0", k8s.ControllerManagerID, "--feature-gates=SeparateTaintEvictionController=true"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api, c := serve(t)
+
+			kubelet := k8s.NewKubeletSpec(k8s.NamespaceName, k8s.KubeletID)
+			if tt.component == k8s.KubeletID {
+				kubelet.TypedSpec().Args = []string{tt.flag}
+			} else {
+				staticPod(t, api, tt.component, "/usr/local/bin/"+tt.component, tt.flag)
+			}
+
+			create(t, api, kubelet)
+
+			found, err := reader(c).KubernetesUpgradeChecks(ctx, tt.from, tt.to, nodes)
+			if err != nil || len(found) != 1 {
+				t.Fatalf("got %q, %v", found, err)
+			}
+		})
+	}
+
+	// #138572 removed an API: its objects are asked for.
+	const workloads = "/apis/scheduling.k8s.io/v1alpha2/workloads"
+
+	api := &kubernetesAPI{counts: map[string]int{workloads: 1}}
+	if found, err := RemovedAPIObjects(ctx, api.serve(t), "1.36.2", "1.37.1"); err != nil || len(found) != 1 {
+		t.Fatalf("got %q, %v", found, err)
+	}
+}
+
 // The image of a static pod goes where the kubelet runs pods from, the kubelet's own where Talos
 // runs its services from.
 func TestUpgraderPullsKubernetesImagesToWhereTheyRun(t *testing.T) {

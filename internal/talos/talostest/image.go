@@ -39,7 +39,7 @@ func ImportImage(ctx context.Context, talosconfigPath, node string, tarball io.R
 
 	defer c.Close() //nolint:errcheck // nothing to do about a client that does not close
 
-	stream, err := c.ImageClient.Import(client.WithNode(ctx, node))
+	stream, err := c.ImageService().Import(client.WithNode(ctx, node))
 	if err != nil {
 		return "", fmt.Errorf("open import stream to %s: %w", node, err)
 	}

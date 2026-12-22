@@ -183,7 +183,10 @@ kubectl -n talos-operator describe taloscluster my-cluster   # TalosUpToDate car
 - a jump Talos doesn't allow in one step;
 - a Kubernetes version the new Talos release doesn't run. Upgrade Kubernetes first then;
 - an installer Image Factory doesn't build: a release or a schematic it doesn't have, or an extension the schematic names that the release lacks;
-- a machine with Secure Boot on that would not boot the new system. See below.
+- a machine with Secure Boot on that would not boot the new system. See below;
+- something in a node's config that the new release handles differently and that has to be changed first. The message names it, such as `talos-1.15/ipvs-kube-proxy`, with what to do. Change it while the cluster still runs the old version: that rolls out although the upgrade is refused.
+
+A new minor may also ask for something only you can know, such as whether anything in the cluster still needs what it removed. The upgrade is then held with reason `AcknowledgementRequired` until you say that you looked. [What the next release asks for](#what-the-next-release-asks-for) has the details.
 
 ### Secure Boot
 
@@ -289,6 +292,8 @@ With one control plane, the Kubernetes API is down while its API server restarts
 
 If one of those checks cannot be run, the upgrade waits (`AwaitingStatus`) and says which.
 
+As with Talos, a minor may ask for something only you can know, and is held with `AcknowledgementRequired` until you say that you looked.
+
 A removed flag is usually in your own config. Take it out of the pool's or machine's config: that change rolls out although the upgrade is refused, and the upgrade starts once the last node is rid of the flag.
 
 ### When a component doesn't come up
@@ -327,6 +332,56 @@ status:
 
 `available` is information. Nothing is upgraded because a release is listed: the version a cluster runs is the one its spec names. Talos lists the newest release of each minor this operator supports; a newer minor needs a newer operator first.
 
+### What the next release asks for
+
+`status.readiness` says what stands between the cluster and the next minor of Talos and of Kubernetes, before you ask for it:
+
+```yaml
+status:
+  readiness:
+    talos:
+      minor: v1.15
+      state: ActionRequired
+      findings:
+        - id: talos-1.15/ipvs-kube-proxy
+          message: …what is wrong and what to do…
+          machines: [cp-1]
+      acknowledge:
+        - id: talos-1.15/image-gc
+          message: …what to make sure of…
+    migrations: []
+```
+
+| State | |
+|---|---|
+| `ActionRequired` | `findings` lists what has to be changed first. The upgrade is refused until it is. |
+| `Unknown` | Something could not be looked at, such as a node that does not answer. |
+| `AcknowledgementRequired` | Nothing is wrong. `acknowledge` lists what the operator cannot tell and you have to look at. |
+| `Ready` | Nothing stands in the way. |
+
+When you have looked at an entry of `acknowledge`, add its name to the spec, with the version or before it:
+
+```yaml
+spec:
+  versions:
+    talos: v1.15.0
+    acknowledged: [talos-1.15/image-gc, talos-1.15/ipvs]
+```
+
+The names may stay there after the upgrade. `migrations` lists what to change after an upgrade, and the `MigrationsPending` condition says the same; the version contract is usually all there is ([Raising the version contract](#raising-the-version-contract)).
+
+### Release candidates
+
+A cluster is not offered a release candidate of Talos, and a spec that names one is refused, unless it says that it wants them:
+
+```yaml
+spec:
+  versions:
+    channel: Candidate   # Stable, unless set
+```
+
+Leave it out for any cluster you depend on: it goes on getting the patch releases of its minor until the next one is out.
+
 ### What the operator asks, and whom
 
 Out of the box the operator talks to nothing but the cluster it manages, with one exception: before a Talos upgrade of a machine with Secure Boot on, it asks the Image Factory your installer names for its signing certificate ([Secure Boot](#secure-boot)). `status.versions` has no `available`. With `versionSources.enabled: true` in the chart's values it asks services outside the cluster what exists, a few times a day and never during an upgrade:
@@ -357,6 +412,7 @@ It reads the TalosCluster, TalosMachinePool, TalosMachine and TalosMachineConfig
 - the Talos and Kubernetes versions go together and are ones this operator upgrades to;
 - with `--base`, the manifests as they were before the change, the step is one that can be taken: no downgrade, no jump Talos does not make;
 - the installer exists, for the cluster and for every pool with a schematic of its own, extensions included, and so do the Kubernetes images;
+- with `--base`, what the new release asks for is done: what has to be changed first is changed in the base, and what has to be acknowledged is in `versions.acknowledged`;
 - maintenance windows and gate expressions can be understood;
 - every machine's config renders, with secrets made up for the purpose. The config sources that come from a Secret, which the check does not have, are left out: the machine is rendered without them and named, and the rest of its config is checked all the same;
 - no document has a field the API does not know, which the API server would drop without a word.
@@ -386,6 +442,7 @@ One run takes one step for a cluster, so that one commit is one upgrade:
 - Talos goes before Kubernetes wherever it can. A Talos release that does not run the Kubernetes version in the file waits, and Kubernetes takes the step; a Kubernetes release that the file's Talos does not run waits the other way round.
 - Only a version this operator upgrades to is written. A Talos minor newer than the operator was built for is named, with the reason, and not taken: upgrade the operator first.
 - What it would write is put through the check above before it is written. A Talos release that Image Factory does not build for your schematic, because an extension is not out for it yet, is not written, and neither is a Kubernetes release whose kubelet image is not published.
+- What the new release asks you to acknowledge is printed and not written. The check fails on the change until you add it.
 - Nothing but the version changes in the file. Comments, order and quotes stay as you wrote them. A version behind a YAML alias is left for you.
 
 | Flag | |
@@ -403,13 +460,118 @@ bumped=$(docker run ... bump --patch clusters/my-cluster)
 
 It exits with 0 when it wrote a version or there is none newer to take, with 1 when it wrote none because a newer release could not be taken for a reason that is not a rule of Talos or Kubernetes, or because the manifests have a problem as they are, and with 2 when the files cannot be read or written. A kubelet image that is not published yet is the usual reason for a 1, and the next run finds it.
 
-Three things to know:
+Five things to know:
 
+- **With Kustomize or Flux, say which Kustomization applies the files** (below). Without that the command takes every file for what it says, and cannot know that an overlay or a patch sets another version.
+- **It leaves `configGeneration.versionContract` alone,** and says when it is behind. An upgrade does not need it raised. `migrate` writes it; when and why is under [Raising the version contract](#raising-the-version-contract).
 - **It reads the file, not the cluster.** A second bump can be committed before the first is rolled out. The operator then goes from what the nodes run to what the spec says in one plan, Kubernetes one minor at a time. To have one upgrade finish before the next is proposed, let the script wait while `status.versions.plan` of the TalosCluster lists a step.
 - **It takes a release the day it is out.** Neither Image Factory nor the Kubernetes release site says how old a release is. The Renovate example waits some days; if you want that, use it instead.
 - **A minor is a decision.** A new minor of Kubernetes removes APIs and flags, and one of Talos changes more than a patch does. The operator refuses a Kubernetes upgrade that would strand what the cluster uses, but it cannot read release notes. The example workflow pushes patch releases by themselves with `--patch`; run the command without it where a human looks at the result, such as in a job that opens a pull request.
 
+**With Flux**, give the file that holds the Flux Kustomization, and the root of the repository in place of the cluster's directory:
+
+```bash
+manager bump --flux-kustomization clusters/home/talos.yaml .
+```
+
+The command then builds the path as Flux does, with overlays, components, patches and `postBuild.substitute`, and writes the version in the one place that changes the result: the TalosCluster's file, an overlay or a patch in it. It writes nothing, and says why, when the version is set in the Flux Kustomization itself, when it comes from a ConfigMap or a Secret (`substituteFrom`), or when another cluster is built from the same file. Add `#name` to the file if it holds several Kustomizations. `validate` and `migrate` take the same option; `validate --base` then takes the root of the repository as it was. Nothing is fetched for a build: a path with a remote base is refused.
+
+If you want this done for you as pull requests, one at a time and only when the cluster is ready, see [Pull requests from the cluster](#pull-requests-from-the-cluster).
+
 Use the image of the operator release the cluster runs: which versions go together is what that release was built with.
+
+## Pull requests from the cluster
+
+If Flux applies your TalosCluster from a repository on GitHub, the cluster can propose the changes to it. A second pod, the proposer, opens a pull request for the next thing to change, one at a time and only when the cluster is ready for it. You merge, Flux applies, and the operator rolls it out as always. It is off unless you switch it on, and use one of the two: this, or `bump` or Renovate for the same versions.
+
+| Pull request | When | Label |
+|---|---|---|
+| Record the versions the cluster was adopted with | Once, if your files leave out what adoption filled in. It changes nothing in the cluster, and nothing else is proposed before it. | `talos-operator/record` |
+| Upgrade Talos or Kubernetes, to a patch release | A release is out for 72 hours, and the cluster is healthy and at rest | `talos-operator/patch` |
+| Prepare for the next release | The next minor needs something changed first | `talos-operator/migration` |
+| Upgrade Talos or Kubernetes, to the next minor | Nothing has to be changed first any more | `talos-operator/minor` |
+| Raise the version contract after the upgrade | Every node runs the new Talos, and `rollout.migrationDelay` is over | `talos-operator/migration` |
+
+- **Merging is the go-ahead.** The proposer never merges. To have patch releases merged by themselves, let a rule of your repository go by the label.
+- **Closing is a no.** That version is not proposed again, the next one is. Reopen the pull request if you change your mind.
+- **Pushing to its branch makes it yours.** It is not changed or closed any more.
+- **What you have to look at** before a minor ([What the next release asks for](#what-the-next-release-asks-for)) is in the pull request and in the file, as commented lines under `versions`. Uncomment them once you have looked. If you merge without, the operator does not start the upgrade.
+- **What it cannot write** it does not guess. The TalosProposer's condition `ActionRequired` says what to change, and an alert does.
+
+A release candidate is only proposed to a cluster with `versions.channel: Candidate`.
+
+### Setting it up
+
+1. **Protect the branch Flux reads.** Require a pull request before merging, for everybody, and do not put the App on the list of those who may bypass that. Whoever can write to this branch decides what your cluster runs. The proposer opens nothing while the branch is not protected, but it cannot see who may bypass the protection.
+2. **Register a GitHub App** under your account or organization, without a webhook, with the repository permissions *Contents: read and write* and *Pull requests: read and write*, and install it on this one repository. Do not reuse Flux's credential, which should only read. Note the App's ID, and the installation's ID from the address of its settings page.
+3. **Generate a private key** for the App and put it into a Secret in the operator's namespace, encrypted if it goes through the repository, under the key `private-key.pem`.
+4. **Switch the proposer on** in the chart's values, and name the two Flux objects it may read:
+
+   ```yaml
+   flux:
+     enabled: true
+     kustomization: {name: my-cluster, namespace: flux-system}
+     gitRepository: {name: flux-system, namespace: flux-system}
+     github:
+       keySecret: {name: talos-proposer-github}
+   ```
+
+5. **Create a TalosProposer** next to the TalosCluster:
+
+   ```yaml
+   apiVersion: talos.jarensaa.github.io/v1alpha1
+   kind: TalosProposer
+   metadata:
+     name: my-cluster
+     namespace: talos-operator
+   spec:
+     clusterRef: {name: my-cluster}
+     flux:
+       kustomizationRef: {name: my-cluster, namespace: flux-system}
+     github:
+       app: {appID: 1, installationID: 1}
+     propose:
+       talos: {upTo: Minor, minimumAge: 72h}       # None, Patch or Minor
+       kubernetes: {upTo: Minor, minimumAge: 72h}
+   ```
+
+   The kind arrives with the chart, so Flux has to apply this after it (`dependsOn`).
+
+For a GitHub Enterprise Server set `spec.github.apiURL` to `https://<host>/api/v3`, and `flux.github.keySecret.caKey` in the values if it has a certificate authority of its own.
+
+### What it says, and what it does not touch
+
+```bash
+kubectl -n talos-operator get talosproposers
+```
+
+`status.next` is the change that comes next and what it waits for. `Ready` is true while it waits, and false when it cannot work. `RepositoryWritable` is about the App and the branch. `RepositoryMatchesCluster` is false until Flux has applied the newest commit and the cluster has what it says; nothing is proposed before that.
+
+It finds the place to write a version in the way `bump --flux-kustomization` does, by building what Flux builds before and after, and it refuses in the same cases. A pull request names versions, files and what the release asks for, and never a node or an address: it may be public. The proposer has no access to Talos or to any Secret of the cluster but the App's key, and cannot change an object in the cluster. It asks GitHub, and the services under [What the operator asks, and whom](#what-the-operator-asks-and-whom), whether `versionSources.enabled` is set or not. If it is down, nothing is proposed, and nothing else changes.
+
+`spec.suspend: true` stops it.
+
+## Raising the version contract
+
+`configGeneration.versionContract` is the Talos minor whose config format your nodes' configs are written in. Upgrading Talos does not change it, and Talos keeps reading older formats for a while, so there is no hurry. Raise it once every node runs the new minor and has done so for some days: a node cannot go back to its previous Talos with a config that one does not know. The operator does not roll it out before a day has passed (`MigrationDelayed`); `rollout.migrationDelay` changes that.
+
+`manager migrate`, a command like `bump`, writes the contract into your files, and leaves out what would take a reboot. It does not translate config layers: if one of yours says something in the old form, it writes nothing and names it.
+
+From `v1.13` to `v1.14`:
+
+1. Rewrite your config layers in the new form, in the same commit. Talos refuses a config that says something in both: `machine.install.disk` becomes an `UnattendedInstallConfig`, `machine.nodeLabels` a `KubeNodeConfig`, and so on. `validate` finds what conflicts.
+2. Leave out workload isolation, which takes a reboot the operator does not do for a config change:
+
+   ```yaml
+   config:
+     - inline: |
+         apiVersion: v1alpha1
+         kind: SecurityProfileConfig
+         $patch: delete
+   ```
+
+3. Set `versionContract: v1.14`. The operator checks that the cluster's keys, names and networks are the same in both forms, and refuses the change if one is not (`ProtectedChange`).
+4. Approve the change (`AwaitingApproval`). It mounts the `EPHEMERAL` volume with `secure`, and the API server stops reading Secrets that are stored unencrypted. Talos has encrypted them from the start, so there are none unless something else wrote them. If you are not sure, write every Secret once more before you approve: `kubectl get secrets --all-namespaces -o json | kubectl replace -f -`.
 
 ## Windows, gates and hooks
 
@@ -517,7 +679,7 @@ A machine is added, or removed, one at a time, as an operation like a rollout: i
 
 ### Adding a machine
 
-1. Boot the machine into Talos's maintenance mode: from the ISO or PXE, without a config.
+1. Boot the machine into Talos's maintenance mode: from the ISO or PXE, without a config. Use an image of the Talos your cluster runs: an older one may refuse the config, because it reads it before it installs the version the config names.
 2. Find its hardware UUID: `talosctl get systeminformation --insecure --nodes <address>`.
 3. Declare it:
 
@@ -546,7 +708,7 @@ The machine's `Provisionable` condition says whether it can be added, and what i
 | `Unreachable` | Nothing answers in maintenance mode at the address. |
 | `NotInMaintenance` | Something answers there that already has a config. |
 | `IdentityMismatch` | The machine there reports another UUID. It is sent nothing. |
-| `ConfigDoesNotFit` | The install disk selector matches none of its disks, or more than one; or the config configures a link it does not have. |
+| `ConfigDoesNotFit` | The install disk selector matches none of its disks, or more than one; or the config configures a link it does not have; or it booted a Talos that is older than the version contract or does not run the cluster's Kubernetes. |
 
 The UUID is what a new machine is trusted by. Its config carries every secret of the cluster, and a machine without a config can prove nothing about itself: keep the network a machine boots on one you trust.
 
@@ -648,6 +810,8 @@ The metrics endpoint is HTTPS and asks the Kubernetes API whether the scraper ma
 | `TalosNodeClockNotSynced` | warning | A node's clock has not been synchronised for 10 minutes. |
 | `TalosBondMemberDown` | warning | A link that is a member of a bond has been down for 5 minutes. |
 | `TalosVolumeNotReady` | warning | One of Talos's volumes on a node, such as `STATE` or `EPHEMERAL`, has not been ready for 15 minutes. |
+| `TalosProposerActionRequired` | warning | The next upgrade needs a change to your repository that the proposer cannot write ([Pull requests from the cluster](#pull-requests-from-the-cluster)). |
+| `TalosProposerNotReady` | warning | The proposer has not been able to work for an hour. |
 | `TalosOperationInProgress` | none | An operation is changing the cluster's nodes. Tells nobody anything: it is there to mute other alerts ([Muting alerts while an operation runs](#muting-alerts-while-an-operation-runs)). |
 | `TalosMachineInOperation` | none | A machine is in its turn of an operation. The same, for the alerts about one node. |
 
@@ -716,6 +880,7 @@ max by (taloscluster) (talos_operator_cluster_operation_halted)
 | `operation_failure_info`, `operation_failure_timestamp_seconds` | Where a halted operation waits: the machine, the step, the reason. |
 | `cluster_version_info`, `cluster_version_plan_steps` | The versions asked for and run, and how many upgrades lie between them. |
 | `cluster_etcd_members`, `machine_etcd_member` | Voters and learners; for each control plane, whether it is one. |
+| `cluster_next_release_info` | Whether the next minor of Talos or Kubernetes can be taken: the state in `status.readiness`. |
 | `machine_info`, `machine_phase`, `machine_condition` | Each machine, what its node runs, and its conditions. |
 | `machine_ready`, `machine_hold`, `machine_config_change_info` | Whether a node was ready when last read; whether it is on hold; a config change that is pending. |
 | `machine_service_healthy`, `machine_diagnostic_info`, `machine_time_synced` | For a node that answers: each Talos service, each warning Talos raises, the clock. |

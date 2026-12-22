@@ -49,7 +49,7 @@ const nowhere = "https://127.0.0.1:1"
 var unreachableCluster = strings.Replace(validCluster, "https://factory.example.com", nowhere, 1) +
 	"  config:\n    - secretKeyRef: {name: registry-credentials, key: config.yaml}\n"
 
-func manifests(t *testing.T, cluster string) string {
+func repositoryOf(t *testing.T, cluster string) string {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -63,10 +63,10 @@ func manifests(t *testing.T, cluster string) string {
 // The command's contract with whatever runs it: what it prints, and above all how it exits.
 func TestValidateCommand(t *testing.T) {
 	ctx := context.Background()
-	good := manifests(t, validCluster)
-	older := manifests(t, strings.Replace(validCluster, "kubernetes: 1.37.1", "kubernetes: 1.37.0", 1))
-	unsupported := manifests(t, strings.Replace(validCluster, "talos: v1.14.2", "talos: v1.19.0", 1))
-	unreachable := manifests(t, unreachableCluster)
+	good := repositoryOf(t, validCluster)
+	older := repositoryOf(t, strings.Replace(validCluster, "kubernetes: 1.37.1", "kubernetes: 1.37.0", 1))
+	unsupported := repositoryOf(t, strings.Replace(validCluster, "talos: v1.14.2", "talos: v1.19.0", 1))
+	unreachable := repositoryOf(t, unreachableCluster)
 
 	tests := []struct {
 		name   string
@@ -119,9 +119,9 @@ func TestValidateCommand(t *testing.T) {
 
 // On GitHub Actions the run gets a summary a reviewer reads: what is asked for, and what it means.
 func TestValidateCommandWritesASummary(t *testing.T) {
-	newer := manifests(t, validCluster)
+	newer := repositoryOf(t, validCluster)
 	earlier := strings.NewReplacer("kubernetes: 1.37.1", "kubernetes: 1.36.5", "talos: v1.14.2", "talos: v1.14.1")
-	older := manifests(t, earlier.Replace(validCluster))
+	older := repositoryOf(t, earlier.Replace(validCluster))
 
 	summary := filepath.Join(t.TempDir(), "summary.md")
 	t.Setenv("GITHUB_STEP_SUMMARY", summary)

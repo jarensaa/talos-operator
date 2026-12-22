@@ -60,6 +60,9 @@ const (
 	// the cluster runs to the versions its spec asks for (docs/scope.md §7.5). While a Talos or
 	// Kubernetes upgrade is in flight its reason is Upgrading, never UpToDate.
 	ConditionVersionsReachable = "VersionsReachable"
+	// ConditionMigrationsPending: the Talos the cluster runs asks for a change that was not made.
+	// Nothing is wrong yet; a later release drops what it replaces.
+	ConditionMigrationsPending = "MigrationsPending"
 	// ConditionMembershipCurrent reports whether the cluster's machines are the ones that are
 	// declared: every TalosMachine that is Present is a member, and none that is Removed still is
 	// (docs/scope.md §7.6, §7.7).
@@ -165,6 +168,12 @@ const (
 	ReasonUpgrading        = "Upgrading"
 	ReasonUpgradesDisabled = "UpgradesDisabled"
 	ReasonIncompatible     = "Incompatible"
+	// ReasonAcknowledgementRequired: the release asks for something only a human can tell, and
+	// spec.versions.acknowledged does not list it.
+	ReasonAcknowledgementRequired = "AcknowledgementRequired"
+	// ReasonMigrationDelayed: the cluster came to its Talos minor less than
+	// spec.rollout.migrationDelay ago, and its config stays in the form of the one before.
+	ReasonMigrationDelayed = "MigrationDelayed"
 	// ReasonUnverified: whether a node would boot the system an upgrade installs could not be
 	// told, and no node is touched until it can (docs/scope.md §7.3).
 	ReasonUnverified = "Unverified"

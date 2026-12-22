@@ -104,10 +104,19 @@ type Change struct {
 	Reasons []string
 }
 
-// The kinds of the kubelet's documents, which more than one rule names.
+// The kinds of the kubelet's documents and of the other Kubernetes components', which more than one
+// rule names.
 const (
+	apiServerKind         = "KubeAPIServerConfig"
+	controllerManagerKind = "KubeControllerManagerConfig"
+	schedulerKind         = "KubeSchedulerConfig"
+	proxyKind             = "KubeProxyConfig"
+
 	kubeletKind  = "KubeletConfig"
 	kubeNodeKind = "KubeNodeConfig"
+
+	workloadResourceKind = "WorkloadResourceConfig"
+	kernelModuleKind     = "KernelModuleConfig"
 )
 
 // The services Talos restarts for a config change that the classifier tells apart: the container
@@ -123,6 +132,7 @@ var kindClasses = map[string]Class{
 	"KubeClusterConfig": Protected, "KubeNetworkConfig": Protected, "KubeAPIServerCAConfig": Protected,
 	"KubeAggregatorCAConfig": Protected, "KubeServiceAccountConfig": Protected, "IssuerServiceAccountConfig": Protected,
 	"AcceptedServiceAccountConfig": Protected, "KubeEtcdEncryptionConfig": Protected, "DiscoveryIdentityConfig": Protected,
+	"EtcdCAConfig": Protected,
 	// A control plane's hostname is its etcd member name.
 	"HostnameConfig": Protected,
 
@@ -132,8 +142,10 @@ var kindClasses = map[string]Class{
 	// unloads one (controllers/runtime/kernel_module_spec.go:74 in Talos v1.14), takes a PCI device
 	// from its driver for another (controllers/hardware/pci_driver_rebind.go:151-160), and puts the
 	// container plane in its own namespace or out of it only when it starts (sandboxd/enabled.go:42-55).
-	// machine.kernel, kernel modules included, is BootTime too.
-	"KernelModuleConfig": BootTime, "PCIDriverRebindConfig": BootTime, "SecurityProfileConfig": BootTime,
+	// machine.kernel, kernel modules included, is BootTime too. The partition of the CPUs is applied
+	// once, at boot (controllers/runtime/cpu_partition_config.go in Talos v1.15).
+	kernelModuleKind: BootTime, "PCIDriverRebindConfig": BootTime, "SecurityProfileConfig": BootTime,
+	"CPUPartitionConfig": BootTime,
 
 	// Links, addresses, routes, name resolution and the host firewall.
 	"BondConfig": Connectivity, "BridgeConfig": Connectivity, "DHCPv4Config": Connectivity, "DHCPv6Config": Connectivity,
@@ -144,6 +156,9 @@ var kindClasses = map[string]Class{
 	"HCloudVIPConfig": Connectivity, "NetworkDefaultActionConfig": Connectivity, "NetworkRuleConfig": Connectivity,
 	"KubeSpanConfig": Connectivity, "KubeSpanEndpointsConfig": Connectivity, "KubePrismConfig": Connectivity,
 	"HostDNSConfig": Connectivity, "StaticHostConfig": Connectivity, "NodeIPConfig": Connectivity,
+	"MacVLANConfig": Connectivity, "VXLANConfig": Connectivity, "NetworkLinkIngressConfig": Connectivity,
+	// How a worker finds trustd, and a control plane the etcd it joins.
+	"StaticEndpointsConfig": Connectivity,
 	// Members find each other, and the operator finds them, through discovery.
 	"DiscoveryServiceConfig": Connectivity,
 	// How workloads reach the Talos API, this operator's own access by ServiceAccount among them, and
@@ -153,25 +168,36 @@ var kindClasses = map[string]Class{
 	"VolumeConfig": Storage, "UserVolumeConfig": Storage, "RawVolumeConfig": Storage, "ExistingVolumeConfig": Storage,
 	"ExternalVolumeConfig": Storage, "SwapVolumeConfig": Storage, "LVMLogicalVolumeConfig": Storage,
 	"LVMVolumeGroupConfig": Storage, "RAIDArrayConfig": Storage,
+	"StoragePoolConfig": Storage, "ContentLibraryConfig": Storage,
 	// The image cache is a volume of its own (controllers/cri/image_cache_config.go:160-170).
 	"ImageCacheConfig": Storage,
 
-	"KubeAPIServerConfig": ControlPlaneRestart, "KubeControllerManagerConfig": ControlPlaneRestart,
-	"KubeSchedulerConfig": ControlPlaneRestart, "KubeAdmissionControlConfig": ControlPlaneRestart,
+	apiServerKind: ControlPlaneRestart, controllerManagerKind: ControlPlaneRestart,
+	schedulerKind: ControlPlaneRestart, "KubeAdmissionControlConfig": ControlPlaneRestart,
 	"KubeAuditPolicyConfig": ControlPlaneRestart, "KubeAuthenticationConfig": ControlPlaneRestart,
-	"KubeAuthorizerConfig": ControlPlaneRestart,
+	"KubeAuthorizerConfig": ControlPlaneRestart, "KubeAuthenticationWebhookConfig": ControlPlaneRestart,
+	// From 1.15 on Talos restarts etcd when its image, arguments or listen subnets change, and
+	// leaves the order of the nodes to whoever changes them; before, etcd kept what it was started
+	// with. The document only exists from 1.15 on.
+	"EtcdMemberConfig": ControlPlaneRestart,
+
+	// A virtual machine is somebody's workload with a state of its own, and a changed one may be
+	// stopped and started; a lowered memory limit kills what is over it, the pods of the control
+	// plane included. Neither is undone by putting the config back.
+	"VirtualMachineConfig": Unknown, "VirtualMachineProfileConfig": Unknown, workloadResourceKind: Unknown,
 
 	kubeNodeKind: LiveSafe, kubeletKind: LiveSafe, "KubeCredentialProviderConfig": LiveSafe,
 	// Talos applies the kube-proxy manifest once, when the cluster is bootstrapped, and never again
 	// (§12.20): what the config says about kube-proxy changes nothing that runs. Its image still
 	// belongs to the Kubernetes version (kubernetesKinds).
-	"KubeProxyConfig": LiveSafe,
-	"SysctlConfig":    LiveSafe, "SysfsConfig": LiveSafe, "TimeSyncConfig": LiveSafe, "RegistryMirrorConfig": LiveSafe,
+	proxyKind:      LiveSafe,
+	"SysctlConfig": LiveSafe, "SysfsConfig": LiveSafe, "TimeSyncConfig": LiveSafe, "RegistryMirrorConfig": LiveSafe,
 	"RegistryAuthConfig": LiveSafe, "RegistryTLSConfig": LiveSafe, "EnvironmentConfig": LiveSafe, "EtcFileConfig": LiveSafe,
 	"UdevRulesConfig": LiveSafe, "KmsgLogConfig": LiveSafe, "EventSinkConfig": LiveSafe, "WatchdogTimerConfig": LiveSafe,
 	"OOMConfig": LiveSafe, "TCPProbeConfig": LiveSafe, "HTTPProbeConfig": LiveSafe,
 	"FilesystemTrimConfig": LiveSafe, "FilesystemScrubConfig": LiveSafe, "TrustedRootsConfig": LiveSafe,
 	"ImageVerificationConfig": LiveSafe,
+	"CPUScalingConfig":        LiveSafe, "DiskSMARTConfig": LiveSafe, "InlineDataVolumeConfig": LiveSafe, "SeccompProfileConfig": LiveSafe,
 	// zswap is kernel parameters, as sysctls are (controllers/block/zswap_config.go:79-104).
 	"ZswapConfig": LiveSafe,
 	// Talos restarts containerd when its config or the base runtime spec changes
@@ -210,7 +236,10 @@ var pathRules = sortRules([]pathRule{
 
 	{"machine.disks", Storage},
 
+	{"cluster.discovery", Connectivity},
 	{"machine.network", Connectivity}, {"machine.features.hostDNS", Connectivity}, {"machine.features.kubePrism", Connectivity},
+	// A worker that checks for it does not get its certificate renewed by a trustd older than 1.15.
+	{"machine.features.trustdCheckExtKeyUsage", Connectivity},
 
 	{"cluster.apiServer", ControlPlaneRestart}, {"cluster.controllerManager", ControlPlaneRestart},
 	{"cluster.scheduler", ControlPlaneRestart}, {"cluster.etcd", ControlPlaneRestart},
@@ -280,6 +309,13 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 		keys[k] = true
 	}
 
+	moved := &moves{live: live, desired: desired}
+
+	installs, installMoved := moved.install()
+	for _, f := range installs {
+		note(f.class, f.reason)
+	}
+
 	for k := range keys {
 		a, inLive := live.Docs[k]
 		b, inDesired := desired.Docs[k]
@@ -297,7 +333,12 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 			restarted[service] = append(restarted[service], reason)
 		}
 
-		// A document only one of the configs has is classified as a whole.
+		if installMoved && k.Kind() == unattendedInstallKind {
+			continue
+		}
+
+		// A document only one of the configs has is classified as a whole, unless all it does is to
+		// hold what the other config says elsewhere.
 		whole := kindClass(k)
 
 		if rule, byField := fieldRuleFor(k); byField && inLive && inDesired {
@@ -308,6 +349,14 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 
 			if classes, ok := rule.classes(paths); ok {
 				for i, p := range paths {
+					if installMoved && underPath(p, installFields) {
+						continue
+					}
+
+					if k == render.RootKey {
+						classes[i] = moved.field(p, classes[i])
+					}
+
 					note(classes[i], string(k)+": "+p)
 				}
 
@@ -317,16 +366,14 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 			whole = rule.whole
 		}
 
-		note(whole, string(k))
-	}
-
-	if len(restarted[restartsCRI]) > 0 && len(restarted[restartsKubelet]) > 0 {
-		for _, service := range []string{restartsCRI, restartsKubelet} {
-			for _, reason := range restarted[service] {
-				byClass[RestartsTogether] = append(byClass[RestartsTogether], "restarts "+service+": "+reason)
-			}
+		if inLive && inDesired {
+			note(whole, string(k))
+		} else {
+			note(moved.document(k, moved.whole(k, b, whole)))
 		}
 	}
+
+	noteRestarts(restarted, byClass)
 
 	var out Change
 
@@ -341,6 +388,17 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 	return out, nil
 }
 
+// noteRestarts notes a difference that restarts the container runtime and the kubelet at once.
+func noteRestarts(restarted map[string][]string, byClass map[Class][]string) {
+	if len(restarted[restartsCRI]) > 0 && len(restarted[restartsKubelet]) > 0 {
+		for _, service := range []string{restartsCRI, restartsKubelet} {
+			for _, reason := range restarted[service] {
+				byClass[RestartsTogether] = append(byClass[RestartsTogether], "restarts "+service+": "+reason)
+			}
+		}
+	}
+}
+
 // restartKinds are the documents any change of which restarts a service. Talos restarts the
 // container runtime when its config or the base runtime spec changes
 // (controllers/cri/service.go:96-110 in Talos v1.14); its config holds the CRI customizations and
@@ -351,6 +409,8 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 var restartKinds = map[string]string{
 	"CRICustomizationConfig": restartsCRI, "CRIBaseRuntimeSpecConfig": restartsCRI, "RegistryAuthConfig": restartsCRI,
 	kubeletKind: restartsKubelet, "KubeCredentialProviderConfig": restartsKubelet,
+	// What is reserved for the host is the kubelet's systemReserved (Talos v1.15).
+	workloadResourceKind: restartsKubelet,
 }
 
 // kubeNodeRestarts are the fields of KubeNodeConfig the kubelet's spec is made of: how the node
@@ -539,8 +599,8 @@ func (r fieldRule) classes(paths []string) ([]Class, bool) {
 // kubernetesKinds are the documents that name the image of a Kubernetes component Talos runs,
 // each in its "image" field (machinery config/types/k8s).
 var kubernetesKinds = map[string]bool{
-	"KubeAPIServerConfig": true, "KubeControllerManagerConfig": true, "KubeSchedulerConfig": true, kubeletKind: true,
-	"KubeProxyConfig": true,
+	apiServerKind: true, controllerManagerKind: true, schedulerKind: true, kubeletKind: true,
+	proxyKind: true,
 }
 
 const componentImage = "image"

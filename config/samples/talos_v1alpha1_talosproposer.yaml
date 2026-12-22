@@ -1,0 +1,25 @@
+# Opens pull requests for what the cluster needs changed in its files. Only where the chart installs
+# the proposer (flux.enabled); docs/guide.md, "Pull requests from the cluster".
+apiVersion: talos.jarensaa.github.io/v1alpha1
+kind: TalosProposer
+metadata:
+  name: my-cluster
+spec:
+  clusterRef:
+    name: my-cluster
+  flux:
+    # Whatever this Kustomization applies the TalosCluster from is where the pull requests go.
+    kustomizationRef:
+      name: my-cluster
+      namespace: flux-system
+  github:
+    app:
+      appID: 1
+      installationID: 1
+  propose:
+    talos:
+      upTo: Minor
+      minimumAge: 72h
+    kubernetes:
+      upTo: Minor
+      minimumAge: 72h

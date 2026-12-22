@@ -55,7 +55,7 @@ var _ = Describe("Observe smoke test", func() {
 		for _, ep := range endpoints {
 			v, err := r.Version(ctx, ep.Addr)
 			Expect(err).NotTo(HaveOccurred(), "version of %s", ep.Addr)
-			Expect(v.Tag).To(HavePrefix("v1.14."))
+			Expect(v.Tag).To(HavePrefix("v1."))
 		}
 	}, NodeTimeout(2*time.Minute))
 

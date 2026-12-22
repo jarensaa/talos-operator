@@ -78,10 +78,17 @@ const (
 func liveConfig(role talosmachine.Type, patches ...string) []byte {
 	GinkgoHelper()
 
+	return liveConfigAt(config.TalosVersion1_14, role, patches...)
+}
+
+// liveConfigAt is liveConfig at a version contract.
+func liveConfigAt(contract *config.VersionContract, role talosmachine.Type, patches ...string) []byte {
+	GinkgoHelper()
+
 	in := talostest.Input(GinkgoT(), patches...)
 	in.ClusterName, in.Endpoint = "e2e", "https://"+cpAddr.String()+":6443"
 	in.KubernetesVersion, in.InstallImage = kubernetesVersion, talostest.InstallerOf(talosVersion)
-	in.Role = role
+	in.Role, in.Contract = role, contract
 
 	return talostest.Config(GinkgoT(), in)
 }

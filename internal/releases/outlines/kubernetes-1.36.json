@@ -1,0 +1,19 @@
+{
+  "product": "kubernetes",
+  "minor": "1.36",
+  "source": "1.36.0",
+  "sections": [
+    {
+      "section": "#136399",
+      "title": "kube-controller-manager: Renamed metric volume_operation_total_errors to volume_operation_errors_tot",
+      "sha256": "0dafa82eda45b91cbc29429c8b67b087613bc4f385a88488f484303b6037523a",
+      "reviewed": "0dafa82eda45b91cbc29429c8b67b087613bc4f385a88488f484303b6037523a"
+    },
+    {
+      "section": "#135393",
+      "title": "Added support for running PreBind plugins in parallel in the scheduler framework to improve binding ",
+      "sha256": "19b917d85009744d7ab6f2c44d8694659aa553734321309ebc0d8a8de089c6d3",
+      "reviewed": "19b917d85009744d7ab6f2c44d8694659aa553734321309ebc0d8a8de089c6d3"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "product": "kubernetes",
+  "minor": "1.33",
+  "source": "1.33.0",
+  "sections": [
+    {
+      "section": "#130711",
+      "title": "Added the ability to reduce both the initial delay and the maximum delay accrued between container r",
+      "sha256": "9ad95e2efe1964801b894c61c244fdc15610e940f048132d8816b62c0fa5a168",
+      "reviewed": "9ad95e2efe1964801b894c61c244fdc15610e940f048132d8816b62c0fa5a168"
+    },
+    {
+      "section": "#129370",
+      "title": "CSI drivers that call IsLikelyNotMountPoint should not assume false means that the path is a mount p",
+      "sha256": "aa53035a2ecc80ad51985f55244360791b50ae9d3decf6977d9d6cd495986499",
+      "reviewed": "aa53035a2ecc80ad51985f55244360791b50ae9d3decf6977d9d6cd495986499"
+    },
+    {
+      "section": "#130401",
+      "title": "Fixed the behavior of the KUBE_PROXY_NFTABLES_SKIP_KERNEL_VERSION_CHECK environment variable in the ",
+      "sha256": "a1aee9b90f238cd22847bb832079802b5f31308cbbe2919e16e9f341f7091978",
+      "reviewed": "a1aee9b90f238cd22847bb832079802b5f31308cbbe2919e16e9f341f7091978"
+    },
+    {
+      "section": "#129023",
+      "title": "Renamed UpdatePodTolerations action type to UpdatePodToleration. Action required for custom plugin d",
+      "sha256": "0d5c351cd9317b1d911d4aa36f90aeb075514167d63c92cf56d96cba30feeb3d",
+      "reviewed": "0d5c351cd9317b1d911d4aa36f90aeb075514167d63c92cf56d96cba30feeb3d"
+    }
+  ]
+}

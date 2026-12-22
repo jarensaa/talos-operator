@@ -1,0 +1,117 @@
+{
+  "product": "talos",
+  "minor": "1.15",
+  "source": "v1.15.0-rc.0",
+  "sections": [
+    {
+      "section": "Component Updates",
+      "sha256": "bba987c976884506f17a83a31a789ddb4a5a733f1faae7da7f6cc30ead4c4308",
+      "reviewed": "bba987c976884506f17a83a31a789ddb4a5a733f1faae7da7f6cc30ead4c4308"
+    },
+    {
+      "section": "PKI Key Types",
+      "sha256": "506569f8b572192a3024a812ea8e52eeaac46c715b14b94071abb88445f1ff75",
+      "reviewed": "506569f8b572192a3024a812ea8e52eeaac46c715b14b94071abb88445f1ff75"
+    },
+    {
+      "section": "talosctl",
+      "sha256": "92adadb3314843fb713a1fd175cb13ec24d21db4c64b1a26a418e6de1573d6ee",
+      "reviewed": "92adadb3314843fb713a1fd175cb13ec24d21db4c64b1a26a418e6de1573d6ee"
+    },
+    {
+      "section": "containerd",
+      "sha256": "993c520ac3180f8de85ff249258adaef0653057b1fd6307cc91c2ac65a2d8fd3",
+      "reviewed": "993c520ac3180f8de85ff249258adaef0653057b1fd6307cc91c2ac65a2d8fd3"
+    },
+    {
+      "section": "Extension Services",
+      "sha256": "246ec8b7e37a9b396896951710aa7693039027155180bc584b1689f28ea1b02e",
+      "reviewed": "246ec8b7e37a9b396896951710aa7693039027155180bc584b1689f28ea1b02e"
+    },
+    {
+      "section": "Kernel",
+      "sha256": "cb752c4d2f155ca3462118c63813fc426f6362e4bcaa4fb296e2375f03f3df3f",
+      "reviewed": "cb752c4d2f155ca3462118c63813fc426f6362e4bcaa4fb296e2375f03f3df3f"
+    },
+    {
+      "section": "Kubernetes",
+      "sha256": "18e41622b084f16c03dd22b9229118b4d1d24404557b39cc869a2ee1245931e4",
+      "reviewed": "18e41622b084f16c03dd22b9229118b4d1d24404557b39cc869a2ee1245931e4"
+    },
+    {
+      "section": "Security",
+      "sha256": "3a04ac5a313515581c125c4f7364c9bf44fbd50775afdc133034f099c661f209",
+      "reviewed": "3a04ac5a313515581c125c4f7364c9bf44fbd50775afdc133034f099c661f209"
+    },
+    {
+      "section": "Talos API Access",
+      "sha256": "485b28c3dc8e43c10bc131549f831b7176c11c06d31e68334ae81ce46cb16d48",
+      "reviewed": "485b28c3dc8e43c10bc131549f831b7176c11c06d31e68334ae81ce46cb16d48"
+    },
+    {
+      "section": "Talos Containers",
+      "sha256": "fe92ab301c59c621bd7b825ba915d86d59ba46fd3220ddc216fdac7ad9841a10",
+      "reviewed": "fe92ab301c59c621bd7b825ba915d86d59ba46fd3220ddc216fdac7ad9841a10"
+    },
+    {
+      "section": "Virtual Machines",
+      "sha256": "2dca042814be178503939f20cc59ea0e2039173f2965707e15c2ad530011eb78",
+      "reviewed": "2dca042814be178503939f20cc59ea0e2039173f2965707e15c2ad530011eb78"
+    },
+    {
+      "section": "Workload Resource Management",
+      "sha256": "e2109a464a15381ce0da9409fa849ab03640d1866b33bc1213b2358997b2506e",
+      "reviewed": "e2109a464a15381ce0da9409fa849ab03640d1866b33bc1213b2358997b2506e"
+    },
+    {
+      "section": "etcd",
+      "sha256": "db8b13c8dcb854ca266c95611bd73ee93de4836670e853cf76241e2cc5e95cd2",
+      "reviewed": "db8b13c8dcb854ca266c95611bd73ee93de4836670e853cf76241e2cc5e95cd2"
+    },
+    {
+      "section": "Storage",
+      "sha256": "d8d5b39f81e0efe64fe77b7231ad40cbeef355b87db57f6dac7a5bff3f82044a",
+      "reviewed": "d8d5b39f81e0efe64fe77b7231ad40cbeef355b87db57f6dac7a5bff3f82044a"
+    },
+    {
+      "section": "Configuration without Kubernetes",
+      "sha256": "763fe7f6f9cb0f8e4ed09be373acbe7132583aee4de2be6013b018d61093b9fa",
+      "reviewed": "763fe7f6f9cb0f8e4ed09be373acbe7132583aee4de2be6013b018d61093b9fa"
+    },
+    {
+      "section": "Control Plane Endpoints",
+      "sha256": "40aa4f49169e3a26474af03b0cbc1e904b9a44da266503ae2648a383ebae709d",
+      "reviewed": "40aa4f49169e3a26474af03b0cbc1e904b9a44da266503ae2648a383ebae709d"
+    },
+    {
+      "section": "Network Links",
+      "sha256": "9abb699a663a9719c3942f82b4f53780d353e21bc6c2362e6c615d8671996f1e",
+      "reviewed": "9abb699a663a9719c3942f82b4f53780d353e21bc6c2362e6c615d8671996f1e"
+    },
+    {
+      "section": "Networking",
+      "sha256": "204ee867ecf20d84c56ee6054facaefdaf7b6f9f8f08d635135b4a94facca5f6",
+      "reviewed": "204ee867ecf20d84c56ee6054facaefdaf7b6f9f8f08d635135b4a94facca5f6"
+    },
+    {
+      "section": "BGP",
+      "sha256": "7b27afd81b948abbad471ca661c9c591600e1961ec7f77921ecc56bc6f53c731",
+      "reviewed": "7b27afd81b948abbad471ca661c9c591600e1961ec7f77921ecc56bc6f53c731"
+    },
+    {
+      "section": "CPU Scaling Configuration",
+      "sha256": "12adb5a4fe6a6974e52b1c09b631202319af2add38767db6c85d245160fd748f",
+      "reviewed": "12adb5a4fe6a6974e52b1c09b631202319af2add38767db6c85d245160fd748f"
+    },
+    {
+      "section": "Kernel Log Extra Tags",
+      "sha256": "932dc00e889649909b62e9cea743dc643bf1897b056271dbf463bbd1ae613ca4",
+      "reviewed": "932dc00e889649909b62e9cea743dc643bf1897b056271dbf463bbd1ae613ca4"
+    },
+    {
+      "section": "Boot and Install",
+      "sha256": "1a41f00ef9876bd07115fb1fcc19752f65f7431df58d6d8a487b8648feb614ff",
+      "reviewed": "1a41f00ef9876bd07115fb1fcc19752f65f7431df58d6d8a487b8648feb614ff"
+    }
+  ]
+}

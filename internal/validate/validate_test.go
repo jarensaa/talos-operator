@@ -17,8 +17,10 @@ limitations under the License.
 package validate_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +28,7 @@ import (
 	"time"
 
 	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/manifests"
 	"github.com/jarensaa/talos-operator/internal/talos/talostest"
 	"github.com/jarensaa/talos-operator/internal/validate"
 )
@@ -39,11 +42,17 @@ const (
 // none of the operator's.
 type repository struct {
 	talos, kubernetes string
+	// contract is the version contract; empty is v1.13, which every Talos of these tests takes.
+	contract string
 	// rollout is the YAML of spec.rollout, workers what the worker pool adds, and patch a
 	// config document of the worker pool.
 	rollout, workers, patch string
 	// extra is appended to the TalosCluster's spec.
 	extra string
+	// acknowledged is spec.versions.acknowledged.
+	acknowledged []string
+	// controlPlanes is the YAML of the control-plane pool's config.
+	controlPlanes string
 }
 
 func valid() repository { return repository{talos: "v1.14.2", kubernetes: "1.37.1"} }
@@ -72,8 +81,9 @@ spec:
   versions:
     talos: ` + r.talos + `
     kubernetes: ` + r.kubernetes + `
+    acknowledged: [` + strings.Join(r.acknowledged, ", ") + `]
   configGeneration:
-    versionContract: v1.14
+    versionContract: ` + cmp.Or(r.contract, "v1.13") + `
     installer:
       factoryURL: https://factory.example.com
       platform: metal
@@ -84,6 +94,11 @@ spec:
 
 	cluster += indent(r.extra, "  ")
 
+	controlPlanes := ""
+	if r.controlPlanes != "" {
+		controlPlanes = "  config:\n" + indent(r.controlPlanes, "    ")
+	}
+
 	pools := `apiVersion: talos.jarensaa.github.io/v1alpha1
 kind: TalosMachinePool
 metadata:
@@ -92,7 +107,7 @@ metadata:
 spec:
   clusterRef: {name: my-cluster}
   role: ControlPlane
----
+` + controlPlanes + `---
 apiVersion: talos.jarensaa.github.io/v1alpha1
 kind: TalosMachinePool
 metadata:
@@ -238,13 +253,17 @@ func TestProblems(t *testing.T) {
 			"the image ghcr.io/siderolabs/kubelet:v1.37.9 does not exist"},
 		// Not knowing is not passing.
 		{"upstream cannot be asked", valid(), nil, down, "could not be checked: no route to host"},
-		{"a Talos this operator does not support", with(func(r *repository) { r.talos = "v1.15.0" }), nil, upstream(),
+		{"a Talos this operator does not support", with(func(r *repository) { r.talos = "v1.16.0" }), nil, upstream(),
 			"newer than this operator"},
 		{"a Talos that does not run the Kubernetes named", with(func(r *repository) { r.kubernetes = "1.38.0" }), nil, upstream(),
 			"does not run Kubernetes 1.38.0"},
 		// The step from what the base asks for.
 		{"a Talos downgrade", with(func(r *repository) { r.talos = "v1.14.1" }), new(valid()), upstream(), "downgrades are not supported"},
 		{"a Kubernetes downgrade", with(func(r *repository) { r.kubernetes = "1.37.0" }), new(valid()), upstream(), "not downgraded"},
+		{"a contract newer than the Talos asked for", with(func(r *repository) {
+			r.talos, r.kubernetes, r.contract = "v1.13.5", "1.36.2", "v1.14"
+		}), nil, upstream(), "versionContract: the version contract v1.14 is newer than Talos v1.13.5"},
+		{"a contract no Talos has", with(func(r *repository) { r.contract = "v1.99" }), nil, upstream(), "the version contract v1.99 is newer"},
 		// What the API server takes as a string.
 		{"a schedule that is none", with(func(r *repository) { r.rollout = "maintenanceWindows:\n  - {schedule: \"61 2 * * *\", duration: 1h}" }),
 			nil, upstream(), "maintenanceWindows[0]"},
@@ -288,6 +307,10 @@ func TestTheStepFromTheBase(t *testing.T) {
 	base := repository{talos: "v1.13.5", kubernetes: "1.36.2"}
 	next := valid()
 
+	next.acknowledged = []string{
+		"talos-1.14/flexvolume", "talos-1.14/nts", "talos-1.14/tls-1.3", "talos-1.14/dhcp-search-domains", "talos-1.14/etcd-metrics-port",
+	}
+
 	problems, _ := run(t, validate.Options{Paths: []string{next.write(t)}, Base: []string{base.write(t)}, Source: upstream()})
 	if len(problems) != 0 {
 		t.Fatalf("an upgrade of both, Talos first, must pass: %q", problems)
@@ -309,6 +332,67 @@ func TestTheStepFromTheBase(t *testing.T) {
 	// And a cluster that names none itself, as before adoption, has nothing to check about them.
 	problems, skipped := run(t, validate.Options{Paths: []string{empty}, Source: upstream()})
 	if len(problems) != 0 || len(skipped) != 1 || !strings.Contains(skipped[0], "names no versions yet") {
+		t.Fatalf("problems %q, skipped %q", problems, skipped)
+	}
+}
+
+// What the release on the way asks for is checked against the base: that is what the nodes run when
+// the upgrade starts.
+func TestWhatTheReleasesAskFor(t *testing.T) {
+	const (
+		ipvs   = "- inline: |\n    apiVersion: v1alpha1\n    kind: KubeProxyConfig\n    mode: ipvs\n"
+		module = "- inline: |\n    apiVersion: v1alpha1\n    kind: KernelModuleConfig\n    name: ip_vs\n"
+		secret = "- secretKeyRef: {name: registry-credentials, key: config.yaml}\n"
+	)
+
+	source := upstream()
+	source.Installers[schematic+" v1.15.0"] = true
+
+	at := func(talos, contract, config string, acknowledged ...string) repository {
+		repo := valid()
+		repo.talos, repo.contract, repo.acknowledged = talos, contract, acknowledged
+
+		repo.controlPlanes = config
+
+		return repo
+	}
+
+	check := func(base, next repository) (problems, skipped []string) {
+		return run(t, validate.Options{Paths: []string{next.write(t)}, Base: []string{base.write(t)}, Source: source})
+	}
+
+	all := []string{"talos-1.15/ipvs", "talos-1.15/image-gc"}
+
+	// Nothing is wrong, and nobody said they looked.
+	problems, skipped := check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", ""))
+	if len(problems) != 2 || !strings.Contains(problems[0], "spec.versions.acknowledged lists "+all[0]) ||
+		!strings.Contains(problems[1], all[1]) {
+		t.Fatalf("problems %q", problems)
+	}
+
+	// What only a node knows is left to the operator, and that is said.
+	if last := skipped[len(skipped)-1]; !strings.Contains(last, "talos-1.15/lockdown") || !strings.Contains(last, "status.readiness") {
+		t.Fatalf("skipped %q", skipped)
+	}
+
+	if problems, _ = check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", "", all...)); len(problems) != 0 {
+		t.Fatalf("acknowledged: %q", problems)
+	}
+
+	// A repair does not come with the upgrade it is for: the nodes do not run it yet.
+	problems, _ = check(at("v1.14.2", "v1.14", ipvs), at("v1.15.0", "v1.14", ipvs+module, all...))
+	if len(problems) != 1 || !strings.Contains(problems[0], "talos-1.15/ipvs-kube-proxy") ||
+		!strings.Contains(problems[0], "a change of its own") {
+		t.Fatalf("problems %q", problems)
+	}
+
+	if problems, _ = check(at("v1.14.2", "v1.14", ipvs+module), at("v1.15.0", "v1.14", ipvs+module, all...)); len(problems) != 0 {
+		t.Fatalf("repaired before: %q", problems)
+	}
+
+	// With a part of the config in a Secret nothing is certain, and nothing is claimed.
+	problems, skipped = check(at("v1.14.2", "v1.14", ipvs+secret), at("v1.15.0", "v1.14", ipvs+secret, all...))
+	if len(problems) != 0 || !strings.Contains(strings.Join(skipped, "\n"), "talos-1.15/ipvs-kube-proxy") {
 		t.Fatalf("problems %q, skipped %q", problems, skipped)
 	}
 }
@@ -373,54 +457,48 @@ func TestAClusterWithoutItsMachinesNamesItsImages(t *testing.T) {
 	}
 }
 
-// A change that is not written yet is checked in place of the file it would be written to, and
-// against the files as they are.
-func TestAnEditIsCheckedInPlaceOfTheFile(t *testing.T) {
+// What a repository builds to is checked like files, and against what it built to before a change.
+func TestWhatIsBuiltIsCheckedLikeFiles(t *testing.T) {
 	dir := valid().write(t)
 
-	files, err := validate.Files([]string{dir})
-	if err != nil {
-		t.Fatal(err)
-	}
+	built := func(from, to string) []manifests.Document {
+		var out []manifests.Document
 
-	var file string
+		if err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(file) != ".yaml" {
+				return err
+			}
 
-	for _, name := range files {
-		if filepath.Base(name) == "cluster.yaml" {
-			file = name
+			raw, err := os.ReadFile(file)
+			out = append(out, manifests.Document{From: file, Content: []byte(strings.Replace(string(raw), from, to, 1))})
+
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
+
+		return out
 	}
 
-	// Every YAML file is listed, whatever it holds, and nothing else is.
-	if len(files) != 4 || file == "" {
-		t.Fatalf("files %q", files)
-	}
+	opts := validate.Options{BaseBuilt: built("", ""), Source: upstream()}
 
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	edit := func(from, to string) map[string][]byte {
-		return map[string][]byte{file: []byte(strings.Replace(string(raw), from, to, 1))}
-	}
-
-	opts := validate.Options{Paths: []string{dir}, Base: []string{dir}, Source: upstream()}
-
-	opts.Edited = edit("kubernetes: 1.37.1", "kubernetes: 1.37.0")
+	opts.Built = built("kubernetes: 1.37.1", "kubernetes: 1.37.0")
 	if problems, _ := run(t, opts); len(problems) != 1 || !strings.Contains(problems[0], "not downgraded") {
 		t.Fatalf("problems %q", problems)
 	}
 
-	opts.Edited = edit("talos: v1.14.2", "talos: v1.14.9")
+	opts.Built = built("talos: v1.14.2", "talos: v1.14.9")
 	if problems, _ := run(t, opts); len(problems) != 1 || !strings.Contains(problems[0], "no installer of Talos v1.14.9") {
 		t.Fatalf("problems %q", problems)
 	}
 
-	// The file itself is as it was, and passes.
-	opts.Edited = nil
+	opts.Built = opts.BaseBuilt
 	if problems, _ := run(t, opts); len(problems) != 0 {
 		t.Fatalf("problems %q", problems)
+	}
+
+	if _, err := validate.Run(context.Background(), validate.Options{Source: upstream()}); err == nil {
+		t.Fatal("nothing to check is an error")
 	}
 }
 
