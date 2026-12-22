@@ -679,7 +679,7 @@ A machine is added, or removed, one at a time, as an operation like a rollout: i
 
 ### Adding a machine
 
-1. Boot the machine into Talos's maintenance mode: from the ISO or PXE, without a config.
+1. Boot the machine into Talos's maintenance mode: from the ISO or PXE, without a config. Use an image of the Talos your cluster runs: an older one may refuse the config, because it reads it before it installs the version the config names.
 2. Find its hardware UUID: `talosctl get systeminformation --insecure --nodes <address>`.
 3. Declare it:
 
@@ -708,7 +708,7 @@ The machine's `Provisionable` condition says whether it can be added, and what i
 | `Unreachable` | Nothing answers in maintenance mode at the address. |
 | `NotInMaintenance` | Something answers there that already has a config. |
 | `IdentityMismatch` | The machine there reports another UUID. It is sent nothing. |
-| `ConfigDoesNotFit` | The install disk selector matches none of its disks, or more than one; or the config configures a link it does not have. |
+| `ConfigDoesNotFit` | The install disk selector matches none of its disks, or more than one; or the config configures a link it does not have; or it booted a Talos that is older than the version contract or does not run the cluster's Kubernetes. |
 
 The UUID is what a new machine is trusted by. Its config carries every secret of the cluster, and a machine without a config can prove nothing about itself: keep the network a machine boots on one you trust.
 

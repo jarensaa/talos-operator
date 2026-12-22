@@ -2018,6 +2018,9 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			// what it says its hardware is.
 			spare     netip.Addr
 			spareUUID string
+			// tooOld says why the spare's Talos does not run the Kubernetes the cluster was
+			// upgraded to, when it does not. It can then only be refused.
+			tooOld string
 		)
 
 		// candidate asks a machine in maintenance mode what it is, as the operator does: without
@@ -2161,11 +2164,50 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 
 			spareUUID = found.UUID
 
+			refresh(ctx, Default)
+			tooOld = talos.RunsKubernetes(found.Version, tc.Spec.Versions.Kubernetes)
+
 			inSync(ctx, 5*time.Minute)
 			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Management.Membership = talosv1alpha1.CapabilityEnabled })
 		})
 
+		It("begins nothing for a machine whose Talos does not run the cluster's Kubernetes", func(ctx context.Context) {
+			if tooOld == "" {
+				Skip("the spare machine's Talos runs the cluster's Kubernetes")
+			}
+
+			old := declare(ctx, "e2e-too-old", talosv1alpha1.MachineRoleWorker, spare, spareUUID)
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(old), old)).To(Succeed())
+
+				cond := meta.FindStatusCondition(old.Status.Conditions, talosv1alpha1.ConditionProvisionable)
+				g.Expect(cond).NotTo(BeNil())
+				g.Expect(cond.Reason).To(Equal(talosv1alpha1.ReasonConfigDoesNotFit), cond.Message)
+				g.Expect(cond.Message).To(ContainSubstring(tooOld))
+			}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+
+			Consistently(func(g Gomega) {
+				refresh(ctx, g)
+				g.Expect(tc.Status.Operation).To(BeNil(), "nothing is begun for a machine that would refuse its config")
+			}).WithContext(ctx).WithTimeout(time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+
+			deleteMachine(ctx, old)
+			inSync(ctx, 5*time.Minute)
+		}, NodeTimeout(15*time.Minute))
+
+		// needsSpare skips what a spare that is too old cannot take part in.
+		needsSpare := func() {
+			GinkgoHelper()
+
+			if tooOld != "" {
+				Skip(tooOld)
+			}
+		}
+
 		It("adds a machine that waits in maintenance mode, and sends nothing to one that is not the machine declared", func(ctx context.Context) {
+			needsSpare()
+
 			By("declaring the machine with the identity of another")
 			wrong := declare(ctx, "e2e-added", talosv1alpha1.MachineRoleWorker, spare, "aaaaaaaa-bbbb-4ccc-8ddd-999999999999")
 
@@ -2203,6 +2245,8 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		}, NodeTimeout(45*time.Minute))
 
 		It("refuses to take out a control plane the cluster cannot spare", func(ctx context.Context) {
+			needsSpare()
+
 			controlPlane := lastControlPlane()
 
 			refresh(ctx, Default)
@@ -2233,6 +2277,8 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		}, NodeTimeout(10*time.Minute))
 
 		It("takes the machine out again: drained, reset, waiting in maintenance mode, its Node deleted", func(ctx context.Context) {
+			needsSpare()
+
 			added := &talosv1alpha1.TalosMachine{}
 			Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: testNamespace, Name: "e2e-added"}, added)).To(Succeed())
 
@@ -2254,6 +2300,8 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		}, NodeTimeout(40*time.Minute))
 
 		It("replaces a control plane, with three voting members of etcd throughout", func(ctx context.Context) {
+			needsSpare()
+
 			if len(addrsOf("E2E_CONTROLPLANES")) < 3 {
 				Skip("needs three control planes: one is only taken out of etcd while three voting members remain")
 			}
@@ -2300,6 +2348,8 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		}, NodeTimeout(75*time.Minute))
 
 		It("takes out a machine that died, once a human says it is dead", func(ctx context.Context) {
+			needsSpare()
+
 			By("adding the machine that waits, to have one to lose")
 			doomed := declare(ctx, "e2e-doomed", talosv1alpha1.MachineRoleWorker, spare, spareUUID)
 			settled(ctx, "addition", 30*time.Minute, joined(ctx, doomed))

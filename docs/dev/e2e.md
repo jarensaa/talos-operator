@@ -29,7 +29,7 @@ Knobs (environment variables for `hack/e2e/cluster-up.sh`):
 | `KUBERNETES_VERSION` | `1.36.0` | Kubernetes version the cluster is created with: one minor below `KUBERNETES_UPGRADE_TO` |
 | `KUBERNETES_UPGRADE_TO` | `1.37.0` | The Kubernetes version the suite upgrades the cluster to |
 | `CONTROLPLANES` / `WORKERS` | `3` / `1` | Configured nodes |
-| `MAINTENANCE_NODES` | `0` (CI: `1`) | Extra machines left in maintenance mode, without a config: what the suite has the operator add, remove and replace a control plane with |
+| `MAINTENANCE_NODES` | `0` (CI: `1`) | Extra machines left in maintenance mode, without a config: what the suite has the operator add, remove and replace a control plane with. They boot `TALOS_VERSION`; when that does not run `KUBERNETES_UPGRADE_TO`, as 1.14 does not run 1.38, the suite shows that the operator refuses to add one and skips the rest of its membership specs |
 | `SCHEMATIC_ID` | vanilla schematic | Installer schematic |
 | `VM_CPUS` / `VM_MEMORY` | `2.0` / `2GiB` | Per-VM resources (CI uses less) |
 | `WORKER_MEMORY` | `VM_MEMORY` | Memory per worker VM, when workers can be smaller than control planes |

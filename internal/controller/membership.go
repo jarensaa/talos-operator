@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -488,12 +489,20 @@ func (w whoAnswers) is(tm *talosv1alpha1.TalosMachine) bool {
 }
 
 // fits says why the config rendered for a machine is none for what answered, or nothing. The Talos
-// it booted reads the config, and refuses one of a contract it does not know: that the config
-// names a newer installer comes after.
+// it booted reads the config, and refuses one of a contract it does not know, and one that names
+// a Kubernetes it does not run (KubeletConfig's validation in machinery): that the config names a
+// newer installer comes after.
 func (w whoAnswers) fits(ctx context.Context, tc *talosv1alpha1.TalosCluster, rendered []byte) ([]string, error) {
 	contract := adopt.VersionContract(&tc.Spec)
 	if why := talos.ContractProblem(contract, map[string]string{"the machine": w.found.Version}); why != "" {
 		return []string{fmt.Sprintf("%s, so it cannot read the config: boot it from an image of Talos %s", why, contract)}, nil
+	}
+
+	if v := tc.Spec.Versions; v != nil && v.Kubernetes != "" {
+		if why := talos.RunsKubernetes(w.found.Version, v.Kubernetes); why != "" {
+			return []string{fmt.Sprintf("the machine booted a Talos that refuses the config: %s: boot it from an image of Talos %s",
+				why, cmp.Or(v.Talos, "that does"))}, nil
+		}
 	}
 
 	return w.connection.Fits(ctx, rendered)
