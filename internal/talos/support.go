@@ -18,6 +18,8 @@ package talos
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
@@ -95,6 +97,30 @@ func UpgradeProblem(from, target, kubernetesVersion string) string {
 		return problem
 	case why != "":
 		return fmt.Sprintf("Talos %s does not support Kubernetes %s, which the cluster runs: %s", target, kubernetesVersion, why)
+	}
+
+	return ""
+}
+
+// ContractProblem says which of the nodes, by the Talos versions they run (node name to tag), is
+// older than a version contract, or returns "". Talos knows no config document that a later
+// release added, so a config is never generated for a newer Talos than the one it is handed to
+// (docs/scope.md §15.4). An older contract is no problem: Talos goes on reading it.
+func ContractProblem(contract string, talosVersions map[string]string) string {
+	want, err := version.ParseGeneric(contract)
+	if err != nil {
+		return fmt.Sprintf("unparsable version contract %q", contract)
+	}
+
+	for _, node := range slices.Sorted(maps.Keys(talosVersions)) {
+		runs, err := version.ParseGeneric(talosVersions[node])
+		if err != nil {
+			return fmt.Sprintf("%s runs Talos %q, which is no version", node, talosVersions[node])
+		}
+
+		if version.MajorMinor(runs.Major(), runs.Minor()).LessThan(version.MajorMinor(want.Major(), want.Minor())) {
+			return fmt.Sprintf("the version contract %s is newer than Talos %s, which %s runs", contract, talosVersions[node], node)
+		}
 	}
 
 	return ""

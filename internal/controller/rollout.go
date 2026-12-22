@@ -32,6 +32,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
+	"github.com/jarensaa/talos-operator/internal/adopt"
 	"github.com/jarensaa/talos-operator/internal/plan"
 	"github.com/jarensaa/talos-operator/internal/talos"
 	"github.com/jarensaa/talos-operator/internal/target"
@@ -110,12 +111,15 @@ func (r *TalosClusterReconciler) planRollout(ctx context.Context, tc *talosv1alp
 	})
 
 	holds := held(tc, talosv1alpha1.OperationConfigRollout)
+	versions, _ := talosVersions(obs)
 	result := plan.PlanRollout(planned, plan.Settings{
 		DriftPolicy:    tc.Spec.Rollout.DriftPolicy,
 		ApprovedChange: tc.Annotations[talosv1alpha1.AnnotationApproveDiff],
 		Skipped:        holds.Skipped,
 		Aborted:        holds.Aborted,
 		Policy:         obs.policy,
+
+		ContractProblem: contractProblem(tc, versions),
 	}, passOf(obs))
 
 	// An abort covers the configs that were being rolled out. Once the spec renders anything
@@ -138,6 +142,17 @@ func (r *TalosClusterReconciler) planRollout(ctx context.Context, tc *talosv1alp
 	reportPlan(tc, obs, result, planned)
 
 	return nil
+}
+
+// contractProblem says why the version contract the spec pins does not fit the Talos the nodes
+// run. A spec that pins none renders nothing, which is reported on its machines.
+func contractProblem(tc *talosv1alpha1.TalosCluster, versions map[string]string) string {
+	contract := adopt.VersionContract(&tc.Spec)
+	if contract == "" {
+		return ""
+	}
+
+	return talos.ContractProblem(contract, versions)
 }
 
 // approvals describes the machines whose change needs approval, for status.approval.

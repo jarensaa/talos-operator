@@ -374,6 +374,14 @@ func (c *check) versions(to talosv1alpha1.Versions) bool {
 		return false
 	}
 
+	if contract := adopt.VersionContract(&c.tc.Spec); contract != "" {
+		if why := talos.ContractProblem(contract, map[string]string{"the cluster": want.Talos}); why != "" {
+			c.problem("configGeneration.versionContract: %s", why)
+
+			return false
+		}
+	}
+
 	if c.before == nil {
 		return true
 	}

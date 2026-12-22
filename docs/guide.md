@@ -406,12 +406,32 @@ It exits with 0 when it wrote a version or there is none newer to take, with 1 w
 Five things to know:
 
 - **The version has to be written in the TalosCluster itself.** With Flux, that is a TalosCluster in a file its Kustomization applies as it is. If a `patches` entry of the Flux Kustomization or a Kustomize overlay sets the versions, the command does not see that it does: it can write into a file whose version is overridden, and the cluster stays where it is. A version filled in by `postBuild.substitute` is refused. In both cases, move the versions into the TalosCluster, or bump them another way.
-- **It leaves `configGeneration.versionContract` alone.** An upgrade does not need it raised. Do not raise it by hand either: the operator refuses that for control planes (`ProtectedChange`), and `validate` does not warn about it yet.
+- **It leaves `configGeneration.versionContract` alone.** An upgrade does not need it raised. When and how to raise it is under [Raising the version contract](#raising-the-version-contract).
 - **It reads the file, not the cluster.** A second bump can be committed before the first is rolled out. The operator then goes from what the nodes run to what the spec says in one plan, Kubernetes one minor at a time. To have one upgrade finish before the next is proposed, let the script wait while `status.versions.plan` of the TalosCluster lists a step.
 - **It takes a release the day it is out.** Neither Image Factory nor the Kubernetes release site says how old a release is. The Renovate example waits some days; if you want that, use it instead.
 - **A minor is a decision.** A new minor of Kubernetes removes APIs and flags, and one of Talos changes more than a patch does. The operator refuses a Kubernetes upgrade that would strand what the cluster uses, but it cannot read release notes. The example workflow pushes patch releases by themselves with `--patch`; run the command without it where a human looks at the result, such as in a job that opens a pull request.
 
 Use the image of the operator release the cluster runs: which versions go together is what that release was built with.
+
+## Raising the version contract
+
+`configGeneration.versionContract` is the Talos minor whose config format your nodes' configs are written in. Upgrading Talos does not change it, and Talos keeps reading older formats for a while, so there is no hurry. Raise it once every node runs the new minor and has done so for some days: a node cannot go back to its previous Talos with a config that one does not know.
+
+From `v1.13` to `v1.14`:
+
+1. Rewrite your config layers in the new form, in the same commit. Talos refuses a config that says something in both: `machine.install.disk` becomes an `UnattendedInstallConfig`, `machine.nodeLabels` a `KubeNodeConfig`, and so on. `validate` finds what conflicts.
+2. Leave out workload isolation, which takes a reboot the operator does not do for a config change:
+
+   ```yaml
+   config:
+     - inline: |
+         apiVersion: v1alpha1
+         kind: SecurityProfileConfig
+         $patch: delete
+   ```
+
+3. Set `versionContract: v1.14`. The operator checks that the cluster's keys, names and networks are the same in both forms, and refuses the change if one is not (`ProtectedChange`).
+4. Approve the change (`AwaitingApproval`). It mounts the `EPHEMERAL` volume with `secure`, and the API server stops reading Secrets that are stored unencrypted. Talos has encrypted them from the start, so there are none unless something else wrote them. If you are not sure, write every Secret once more before you approve: `kubectl get secrets --all-namespaces -o json | kubectl replace -f -`.
 
 ## Windows, gates and hooks
 

@@ -17,6 +17,7 @@ limitations under the License.
 package validate_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -39,6 +40,8 @@ const (
 // none of the operator's.
 type repository struct {
 	talos, kubernetes string
+	// contract is the version contract; empty is v1.13, which every Talos of these tests takes.
+	contract string
 	// rollout is the YAML of spec.rollout, workers what the worker pool adds, and patch a
 	// config document of the worker pool.
 	rollout, workers, patch string
@@ -73,7 +76,7 @@ spec:
     talos: ` + r.talos + `
     kubernetes: ` + r.kubernetes + `
   configGeneration:
-    versionContract: v1.14
+    versionContract: ` + cmp.Or(r.contract, "v1.13") + `
     installer:
       factoryURL: https://factory.example.com
       platform: metal
@@ -245,6 +248,10 @@ func TestProblems(t *testing.T) {
 		// The step from what the base asks for.
 		{"a Talos downgrade", with(func(r *repository) { r.talos = "v1.14.1" }), new(valid()), upstream(), "downgrades are not supported"},
 		{"a Kubernetes downgrade", with(func(r *repository) { r.kubernetes = "1.37.0" }), new(valid()), upstream(), "not downgraded"},
+		{"a contract newer than the Talos asked for", with(func(r *repository) {
+			r.talos, r.kubernetes, r.contract = "v1.13.5", "1.36.2", "v1.14"
+		}), nil, upstream(), "versionContract: the version contract v1.14 is newer than Talos v1.13.5"},
+		{"a contract no Talos has", with(func(r *repository) { r.contract = "v1.99" }), nil, upstream(), "the version contract v1.99 is newer"},
 		// What the API server takes as a string.
 		{"a schedule that is none", with(func(r *repository) { r.rollout = "maintenanceWindows:\n  - {schedule: \"61 2 * * *\", duration: 1h}" }),
 			nil, upstream(), "maintenanceWindows[0]"},

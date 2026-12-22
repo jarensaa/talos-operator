@@ -461,7 +461,7 @@ Implemented in `internal/classify` (what kind of change), `internal/plan` (what 
 
 | Class | Examples | What happens |
 |-------|----------|--------------|
-| Protected | `machine.ca`, `cluster.etcd.ca`, K8s/aggregator/SA CA docs, `KubeEtcdEncryptionConfig`, `DiscoveryIdentityConfig`, tokens, `KubeClusterConfig`, `HostnameConfig`, `machine.type` | **Blocked** (`RolloutBlocked=ProtectedChange`). Only an explicit, future rotation workflow may change these. |
+| Protected, unless the value is the same and only moved to another document (§15.4) | `machine.ca`, `cluster.etcd.ca`, K8s/aggregator/SA CA docs, `KubeEtcdEncryptionConfig`, `DiscoveryIdentityConfig`, tokens, `KubeClusterConfig`, `HostnameConfig`, `machine.type` | **Blocked** (`RolloutBlocked=ProtectedChange`). Only an explicit, future rotation workflow may change these. |
 | Installer | the installer image alone: another Talos version, or another schematic | **Blocked** (`AwaitingUpgrade`) while the node runs something else: an upgrade brings it about (§7.3). Applied like any other change once the node runs what the image installs. |
 | Kubernetes | the image of `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, kube-proxy or the kubelet | Never part of a config rollout: a Kubernetes upgrade changes these, in its own order (§7.4). A rollout compares and applies a node's rendered config with these images as the node has them, so everything else of a change goes through. The class only shows, and then blocks (`AwaitingKubernetesUpgrade`), where that cannot be done. |
 | Boot-time | everything else only an install can change: the install disk, kernel args, system disk encryption; and what a revert would not undo: kernel modules (`KernelModuleConfig`, Talos never unloads one), PCI driver rebinding, and `SecurityProfileConfig`, which the container plane reads only when it starts | **Blocked** (`RequiresReinstall`). The operator does not reinstall a node for these. |
@@ -1093,12 +1093,12 @@ It is postponed on purpose (decided 2026-10-10). While no cluster depends on the
 
 ### Proposed: following releases
 
-Designed in §15; proposed, not started (§12.31). In this order, because every later release needs the first:
+Designed in §15; proposed (§12.31), and M12 is being built. In this order, because every later release needs the first:
 
-- **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes what `validate` misses about contracts, and `bump` refusing the layouts it gets wrong (§15.5).
+- **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built and tested against fakes; the e2e on three control planes is what is left.** `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3). Records for 1.13 and 1.14, the test that holds the supported range to them, preflight, acknowledgements, outstanding migrations in status. **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
 - **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. The changes to a repository are made by hand. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
-- **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Shown when:** every layout of §15.5 is edited in the right place or refused.
+- **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top; until then `bump` still gets the layouts of §15.5 wrong. **Shown when:** every layout of §15.5 is edited in the right place or refused.
 - **M16 The proposer** (§16). Readiness in status, the `TalosProposer`, its Deployment, GitHub. **Shown when:** on QEMU with Flux, a cluster goes from its adoption through a Talos and a Kubernetes upgrade to a raised contract by merging what is proposed and nothing else, and an owner has done a release with it on GitHub.
 
 ### Later, unscheduled
@@ -1126,7 +1126,7 @@ What the earlier plan kept under "M9, later" and is no longer planned (§12.26):
 
 1. The real cluster, when its owner decides the API has settled enough to depend on.
 
-R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 to M16 are proposed and not started; what else is left is under "Later" and under "Owned by no milestone".
+R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 is built and not yet shown on three control planes; M13 to M16 are proposed and not started; what else is left is under "Later" and under "Owned by no milestone".
 
 ### Testing strategy
 - **Pure unit tests** for planners (invariant tables), render/diff/patch derivation (golden files from real-shaped multi-doc configs with throwaway secrets), and compatibility ordering.
@@ -1438,7 +1438,7 @@ Decided 2026-10-09:
 
 ## 15. Following Talos and Kubernetes releases
 
-Status: **proposed** (2026-12-22, §12.31). Only §15.1 describes what exists; the rest is the design M12 to M16 (§10) build, and it can change when they do.
+Status: **proposed** (2026-12-22, §12.31). §15.1 describes what existed before it, and §15.4 what M12 built; the rest is the design M13 to M16 (§10) build, and it can change when they do.
 
 Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
 
@@ -1451,7 +1451,7 @@ A new **major** version of either is refused (`talos.SupportsTalos`, `plan.Kuber
 | Compiled-in rules (§7.5) | Which steps Talos allows, which Kubernetes a Talos runs, what a Kubernetes release removed | Nothing about what a Talos release changed. go-kubernetes's list for a new Kubernetes minor can be provisional for a while: in v0.2.46 the one for 1.38 is made from a beta's notes. |
 | `MaxSupportedTalosMinor` | Refuses a Talos newer than the machinery the operator is built with | Raising it takes one line and says nothing of what was looked at. |
 | Rollouts and upgrades (§6.3, §7.3, §7.4) | One node at a time, verified, halted on failure | They verify that a node is healthy, not that what a release changed works. |
-| `versionContract` (§6.1) | Keeps generated config in the format of one Talos minor | **It cannot be raised.** See below. |
+| `versionContract` (§6.1) | Keeps generated config in the format of one Talos minor | It could not be raised. See below, and §15.4 for what M12 changed. |
 | `manager bump` (§7.5) | Writes the next version into the file | It changes the version and nothing else, and cannot read notes. §15.5 has the evaluation. |
 | e2e | Talos from one patch to the next, Kubernetes over a minor | No Talos minor upgrade has run on it. |
 
@@ -1487,15 +1487,28 @@ One record for every Talos and every Kubernetes minor the operator supports, in 
 
 ### 15.4 Raising the contract
 
-The planner lets protected values move when, and only when, it is shown that they are the same ones:
+Implemented in `internal/classify/moved.go` (what only moved) and `plan.PlanRollout` (when it may start). It is an ordinary config rollout: an owner changes `versionContract`, and each node is tried, verified and confirmed in turn (§8.5.1).
 
-- Both configs are read through machinery's own interface, which answers alike whichever format holds a value. The operator already reads a node's identity that way to compare it with the secrets bundle (`internal/adopt/bundle`): authorities, tokens, cluster ID and secret, service account key, encryption secret. What that leaves out and the classifier protects (cluster name, endpoint, networks, DNS domain, the authorities' accepted certificates and whole keys) is added.
-- All equal: the protected paths are marked as moved, and the rest of the change is classified as always. New defaults that come with a contract then show up as what they are, to be approved or removed in a layer of the spec.
-- One differs, or cannot be read from either side: `ProtectedChange`, as today. There is no override.
-- It is a change of the contract alone, one minor at a time, and never to a contract newer than the Talos every node runs.
-- It is applied like any change: one node at a time, tried, verified, confirmed (§8.5.1).
+**A protected value may move when it is shown to be the same.** Each value is judged on its own. It has moved when exactly one of the two configs has the document that holds it, and both configs answer the same when asked for it through machinery's interface, which reads either form: the Kubernetes and aggregator authorities with all they accept, the service account's keys, issuers and audiences, the cluster's ID and secret, its name and endpoint, its networks and DNS domain, and the etcd encryption keys with their names. A value that differs, cannot be read, or has no such rule is `ProtectedChange`, as before. There is no override. The images of the Kubernetes components are compared the same way, so another version is still an upgrade.
 
-What has to be found out on a cluster before this is relied on: whether Talos restarts etcd or an API server when their config moves without changing.
+**What a new contract brings along shows as what it is.** From 1.13 to 1.14:
+
+| What changes | Class | What the owner does |
+|---|---|---|
+| `SecurityProfileConfig` turns workload isolation on, which the container plane reads only when it starts | Boot-time, blocked | Leaves it out, with a layer that deletes the document |
+| The API server no longer reads Secrets that are stored unencrypted. Talos adds the `identity` provider to the old form of the encryption config (`T/internal/app/machined/pkg/controllers/k8s/internal/k8stemplates/apiserver.go:81`) and not to the new one | Unknown | Approves it, once every Secret was written since encryption was on |
+| `EPHEMERAL` is mounted with `secure` | Storage | Approves it |
+| `machine.install` becomes `UnattendedInstallConfig`. Talos installs nothing on a node that is installed, but the next upgrade reads kernel arguments and boot loader settings from the section, and the document has no place for them (`T/cmd/installer/cmd/installer/install.go:76-104`) | None if the disk, image and wipe are the same and nothing is lost. Kernel arguments, extensions, legacy BIOS support or another disk: Boot-time. GRUB's own command line: Unknown | Puts kernel arguments and extensions into the schematic |
+
+**Never newer than the Talos a node runs.** While one node runs an older minor than the contract, no config is rolled out to any (`AwaitingUpgrade`), and `validate` refuses a contract newer than `versions.talos`.
+
+Two things of the first design were dropped. A raise need not be the only change: whatever else the spec changes is classified beside it, and approved or refused for what it is. And it is not held to one minor at a time: the operator cannot see which contract a node's config was generated at, and does not need to, because it compares what the two configs say. A contract can be lowered the same way.
+
+**Layers have to be in the form of the contract.** Talos refuses a config that says something in both forms, so a layer that sets, say, `machine.install.disk` is rewritten in the same change. The machine reports what conflicts and nothing is rolled out. Rewriting layers is what `migrate` is for (§15.5).
+
+**A gap in adoption.** Adoption takes the contract from the Talos version the nodes run (§6.2). A cluster whose configs were generated at an older contract than that cannot be adopted: it is refused with an identity that differs, which is not what is wrong. Finding the contract from the config is not built.
+
+Not yet known: whether Talos restarts etcd or an API server when their config moves without changing.
 
 ### 15.5 The command line, with Flux
 

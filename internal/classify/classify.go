@@ -104,8 +104,14 @@ type Change struct {
 	Reasons []string
 }
 
-// The kinds of the kubelet's documents, which more than one rule names.
+// The kinds of the kubelet's documents and of the other Kubernetes components', which more than one
+// rule names.
 const (
+	apiServerKind         = "KubeAPIServerConfig"
+	controllerManagerKind = "KubeControllerManagerConfig"
+	schedulerKind         = "KubeSchedulerConfig"
+	proxyKind             = "KubeProxyConfig"
+
 	kubeletKind  = "KubeletConfig"
 	kubeNodeKind = "KubeNodeConfig"
 )
@@ -156,8 +162,8 @@ var kindClasses = map[string]Class{
 	// The image cache is a volume of its own (controllers/cri/image_cache_config.go:160-170).
 	"ImageCacheConfig": Storage,
 
-	"KubeAPIServerConfig": ControlPlaneRestart, "KubeControllerManagerConfig": ControlPlaneRestart,
-	"KubeSchedulerConfig": ControlPlaneRestart, "KubeAdmissionControlConfig": ControlPlaneRestart,
+	apiServerKind: ControlPlaneRestart, controllerManagerKind: ControlPlaneRestart,
+	schedulerKind: ControlPlaneRestart, "KubeAdmissionControlConfig": ControlPlaneRestart,
 	"KubeAuditPolicyConfig": ControlPlaneRestart, "KubeAuthenticationConfig": ControlPlaneRestart,
 	"KubeAuthorizerConfig": ControlPlaneRestart,
 
@@ -165,8 +171,8 @@ var kindClasses = map[string]Class{
 	// Talos applies the kube-proxy manifest once, when the cluster is bootstrapped, and never again
 	// (§12.20): what the config says about kube-proxy changes nothing that runs. Its image still
 	// belongs to the Kubernetes version (kubernetesKinds).
-	"KubeProxyConfig": LiveSafe,
-	"SysctlConfig":    LiveSafe, "SysfsConfig": LiveSafe, "TimeSyncConfig": LiveSafe, "RegistryMirrorConfig": LiveSafe,
+	proxyKind:      LiveSafe,
+	"SysctlConfig": LiveSafe, "SysfsConfig": LiveSafe, "TimeSyncConfig": LiveSafe, "RegistryMirrorConfig": LiveSafe,
 	"RegistryAuthConfig": LiveSafe, "RegistryTLSConfig": LiveSafe, "EnvironmentConfig": LiveSafe, "EtcFileConfig": LiveSafe,
 	"UdevRulesConfig": LiveSafe, "KmsgLogConfig": LiveSafe, "EventSinkConfig": LiveSafe, "WatchdogTimerConfig": LiveSafe,
 	"OOMConfig": LiveSafe, "TCPProbeConfig": LiveSafe, "HTTPProbeConfig": LiveSafe,
@@ -210,6 +216,7 @@ var pathRules = sortRules([]pathRule{
 
 	{"machine.disks", Storage},
 
+	{"cluster.discovery", Connectivity},
 	{"machine.network", Connectivity}, {"machine.features.hostDNS", Connectivity}, {"machine.features.kubePrism", Connectivity},
 
 	{"cluster.apiServer", ControlPlaneRestart}, {"cluster.controllerManager", ControlPlaneRestart},
@@ -280,6 +287,13 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 		keys[k] = true
 	}
 
+	moved := &moves{live: live, desired: desired}
+
+	installs, installMoved := moved.install()
+	for _, f := range installs {
+		note(f.class, f.reason)
+	}
+
 	for k := range keys {
 		a, inLive := live.Docs[k]
 		b, inDesired := desired.Docs[k]
@@ -297,7 +311,12 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 			restarted[service] = append(restarted[service], reason)
 		}
 
-		// A document only one of the configs has is classified as a whole.
+		if installMoved && k.Kind() == unattendedInstallKind {
+			continue
+		}
+
+		// A document only one of the configs has is classified as a whole, unless all it does is to
+		// hold what the other config says elsewhere.
 		whole := kindClass(k)
 
 		if rule, byField := fieldRuleFor(k); byField && inLive && inDesired {
@@ -308,6 +327,14 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 
 			if classes, ok := rule.classes(paths); ok {
 				for i, p := range paths {
+					if installMoved && underPath(p, installFields) {
+						continue
+					}
+
+					if k == render.RootKey {
+						classes[i] = moved.field(p, classes[i])
+					}
+
 					note(classes[i], string(k)+": "+p)
 				}
 
@@ -317,16 +344,14 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 			whole = rule.whole
 		}
 
-		note(whole, string(k))
-	}
-
-	if len(restarted[restartsCRI]) > 0 && len(restarted[restartsKubelet]) > 0 {
-		for _, service := range []string{restartsCRI, restartsKubelet} {
-			for _, reason := range restarted[service] {
-				byClass[RestartsTogether] = append(byClass[RestartsTogether], "restarts "+service+": "+reason)
-			}
+		if inLive && inDesired {
+			note(whole, string(k))
+		} else {
+			note(moved.document(k, whole))
 		}
 	}
+
+	noteRestarts(restarted, byClass)
 
 	var out Change
 
@@ -339,6 +364,17 @@ func Classify(live, desired *render.Config, opts ...Option) (Change, error) {
 	slices.Sort(out.Reasons)
 
 	return out, nil
+}
+
+// noteRestarts notes a difference that restarts the container runtime and the kubelet at once.
+func noteRestarts(restarted map[string][]string, byClass map[Class][]string) {
+	if len(restarted[restartsCRI]) > 0 && len(restarted[restartsKubelet]) > 0 {
+		for _, service := range []string{restartsCRI, restartsKubelet} {
+			for _, reason := range restarted[service] {
+				byClass[RestartsTogether] = append(byClass[RestartsTogether], "restarts "+service+": "+reason)
+			}
+		}
+	}
 }
 
 // restartKinds are the documents any change of which restarts a service. Talos restarts the
@@ -539,8 +575,8 @@ func (r fieldRule) classes(paths []string) ([]Class, bool) {
 // kubernetesKinds are the documents that name the image of a Kubernetes component Talos runs,
 // each in its "image" field (machinery config/types/k8s).
 var kubernetesKinds = map[string]bool{
-	"KubeAPIServerConfig": true, "KubeControllerManagerConfig": true, "KubeSchedulerConfig": true, kubeletKind: true,
-	"KubeProxyConfig": true,
+	apiServerKind: true, controllerManagerKind: true, schedulerKind: true, kubeletKind: true,
+	proxyKind: true,
 }
 
 const componentImage = "image"

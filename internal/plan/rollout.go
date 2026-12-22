@@ -56,6 +56,9 @@ type Settings struct {
 	// Skipped and Aborted map a machine to the rendered config hash a human left it out with, or
 	// whose rollout a human aborted. Neither is rolled out again; any other config is.
 	Skipped, Aborted map[string]string
+	// ContractProblem says why the configs the spec renders are for a newer Talos than the nodes
+	// run; empty when they are not.
+	ContractProblem string
 	// Policy is the user's rollout policy as it stands now (docs/scope.md §6.4).
 	Policy Policy
 }
@@ -148,6 +151,7 @@ func PlanRollout(machines []Machine, s Settings, p Pass) Rollout {
 	out.Change = fingerprint(lines)
 	out.BlockReason, out.BlockMessage = firstBlock(
 		classBlock(pending, classify.Protected, BlockProtected, "protected config would change, which the operator never does"),
+		contractBlock(s.ContractProblem),
 		classBlock(pending, classify.BootTime, BlockRequiresReinstall,
 			"the change only takes effect through a reinstall, which is not supported yet"),
 		classBlock(pending, classify.RestartsTogether, BlockRestartsTogether,
@@ -167,6 +171,15 @@ func PlanRollout(machines []Machine, s Settings, p Pass) Rollout {
 	)
 
 	return out
+}
+
+// contractBlock: the configs are written for a Talos the nodes do not run yet.
+func contractBlock(problem string) block {
+	if problem == "" {
+		return block{}
+	}
+
+	return block{BlockAwaitingUpgrade, problem + ": raise it once every node is upgraded"}
 }
 
 // classBlock: a change of a class that a rollout does not apply. why says what keeps it back.
