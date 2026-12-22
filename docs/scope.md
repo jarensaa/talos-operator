@@ -771,7 +771,7 @@ A version change in the spec is rolled out by the upgrades of §7.3 and §7.4, i
 
 Implemented in `internal/plan/versions.go` (the way), `internal/catalog` (what exists upstream), `internal/controller/versions.go` (status), `internal/validate` with `cmd/validate.go` (the check) and `internal/bump` with `cmd/bump.go` (the bump).
 
-**The way** (`plan.PlanVersions`). From the versions a cluster runs to the versions its spec asks for, as a sequence of upgrades, or the reason there is none. Talos and Kubernetes take turns as their versions allow: a Talos version is only installed while it runs the Kubernetes version the cluster has then, and a Kubernetes version only reached, one minor at a time, while the nodes' Talos runs it. Where both could go next, Talos does. The planner starts nothing. Each upgrade still decides for itself whether it may start, by the same rules, which are Talos's own (`compatibility`); the plan is that answer worked out ahead.
+**The way** (`plan.PlanVersions`). From the versions a cluster runs to the versions its spec asks for, as a sequence of upgrades, or the reason there is none. Talos and Kubernetes take turns as their versions allow: a Talos version is only installed while it runs the Kubernetes version the cluster has then, and a Kubernetes version only reached, one minor at a time, while the nodes' Talos runs it. Where both could go next, Talos does. The planner starts nothing. Each upgrade still decides for itself whether it may start, by the same rules, which are Talos's own (`compatibility`); the plan is that answer worked out ahead. What it decides by is what runs, never what the spec says runs: a Talos upgrade asks about the lowest kubelet and about the highest version of any Kubernetes component, since an upgrade that ended halfway leaves the API servers ahead, and it does not start while the version of one kubelet is not known (`Unverified`). A Kubernetes upgrade asks about the Talos of every node, one without a TalosMachine included.
 
 **Status** (`status.versions`, condition `VersionsReachable`). What the cluster runs, the plan, and what exists upstream. `VersionsReachable` is false, with the reason, when the spec asks for versions there is no way to: a Talos release that does not run the Kubernetes version asked for, a downgrade, a jump Talos does not make. What runs is the lowest version among the nodes, the one a node only tries included: a kubelet in the middle of its step already reports the version it tries, and goes back if the step is not confirmed. So while a Talos or Kubernetes upgrade is in flight, `VersionsReachable` says `Upgrading`, never `UpToDate`; that the cluster has what its spec asks for is said once the operation is over.
 
@@ -1110,9 +1110,9 @@ Designed in §15 and §16 (§12.31, §12.32), and built. In this order, because 
 
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built, and shown on three control planes** at contract 1.14; the refusal is shown by tests of every protected value. `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
-- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
+- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`, and shown in the e2e on three control planes, from 1.14 to 1.15 and on to its contract. **Left to show:** an owner has done the same on a real cluster.
 - **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Built.** **Shown when:** every layout of §15.5 is edited in the right place or refused.
-- **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. **Shown when:** on QEMU with Flux, the record and the contract are proposed, merged and rolled out (§16.6), and an owner has done a release with it on GitHub.
+- **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. On QEMU with Flux and three control planes, the record and the contract were proposed, merged and rolled out (§16.6). **Left to show:** an owner has done a release with it on GitHub.
 
 ### Later, unscheduled
 
@@ -1452,7 +1452,7 @@ Decided 2026-10-09:
 
 ## 15. Following Talos and Kubernetes releases
 
-Status: **being built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: all of it, in M12 to M16 (§10).
+Status: **built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: all of it, in M12 to M16 (§10).
 
 Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
 
@@ -1681,8 +1681,9 @@ The operator answers this, in status, whether there is a proposer or not (`statu
 The proposer opens a pull request for a version only when:
 - the readiness is known, and nothing in it is open but acknowledgements;
 - the cluster is adopted, healthy, and at rest: no operation in flight or halted, and `VersionsReachable` true;
+- every node runs what the version needs: the lowest Talos and the lowest kubelet in `status.versions` are held against it, beside the versions the file names. A node that has no TalosMachine is upgraded by nobody, and may run less than the file says;
 - Flux has caught up: the Kustomization is Ready, not suspended, and what the repository says is what the cluster has;
-- the release has been known for `minimumAge`. No upstream says when a release came out, which is why `bump` cannot wait (§12.29). The proposer runs all the time and remembers when it first saw one.
+- the release of a next minor has been known for `minimumAge`, 24 hours unless set. A patch release waits for no time (decided 2026-12-22, by the owner): it may fix a vulnerability, which nothing here can tell, and its pull request changes nothing before a human merges it. Neither Talos nor Kubernetes has an upgrade across a major version, and none is proposed; once there is one, it waits 72 hours. No upstream says when a release came out, which is why `bump` cannot wait (§12.29). The proposer runs all the time and remembers when it first saw one.
 
 This is what `bump` in a scheduled job cannot do. It sees a file; the proposer sees whether the last change arrived and worked.
 
@@ -1716,8 +1717,8 @@ spec:
   propose:
     record: true
     migrations: true
-    talos: {upTo: Minor, minimumAge: 72h}        # None | Patch | Minor
-    kubernetes: {upTo: Minor, minimumAge: 72h}
+    talos: {upTo: Minor, minimumAge: 24h}        # None | Patch | Minor
+    kubernetes: {upTo: Minor, minimumAge: 24h}
   suspend: false
 status:
   next: {kind: BeforeUpgrade, to: talos-1.15/ipvs-kube-proxy}    # and waitingFor, while it is not open

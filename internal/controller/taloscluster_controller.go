@@ -269,8 +269,11 @@ type observation struct {
 	controlPlanes []netip.Addr
 	workers       []netip.Addr
 	talosVersions map[string]int32
-	kubernetes    string
-	etcdMembers   []talosv1alpha1.EtcdMember
+	// kubernetes is the lowest kubelet version, empty when one of them is not known, and
+	// kubernetesHighest the highest version of anything of Kubernetes the cluster runs.
+	kubernetes, kubernetesHighest string
+
+	etcdMembers []talosv1alpha1.EtcdMember
 	// unmatched lists hostnames of live members no TalosMachine claims; nil if not determined.
 	unmatched []string
 	// facts feed the adoption preconditions; nil if the cluster was not reached.
@@ -388,6 +391,7 @@ func (r *TalosClusterReconciler) observe(ctx context.Context, tc *talosv1alpha1.
 		obs.kubeErr = fmt.Errorf("list nodes: %w", err)
 	} else {
 		obs.kubernetes = lowestKubeletVersion(nodes.Items)
+		obs.kubernetesHighest = highestKubernetesVersion(nodes.Items, obs.facts)
 		obs.facts.observeKubeNodes(nodes.Items)
 	}
 
@@ -597,14 +601,14 @@ func (r *TalosClusterReconciler) observeUnmatched(ctx context.Context, tc *talos
 }
 
 // lowestKubeletVersion returns the lowest kubelet version across Kubernetes nodes, without the
-// leading "v"; empty when no node reports one.
+// leading "v"; empty when there is no node, or one whose version is not known.
 func lowestKubeletVersion(nodes []corev1.Node) string {
 	var lowest *version.Version
 
 	for _, n := range nodes {
 		v, err := version.ParseSemantic(n.Status.NodeInfo.KubeletVersion)
 		if err != nil {
-			continue
+			return ""
 		}
 
 		if lowest == nil || v.LessThan(lowest) {
@@ -617,6 +621,45 @@ func lowestKubeletVersion(nodes []corev1.Node) string {
 	}
 
 	return lowest.String()
+}
+
+// highestKubernetesVersion returns the highest version of Kubernetes anything in the cluster runs,
+// without the leading "v": the kubelets, and the components the nodes' configs name. A Kubernetes
+// upgrade that ended halfway leaves the API servers ahead of the kubelets. An image that names no
+// version says nothing here.
+func highestKubernetesVersion(nodes []corev1.Node, facts *clusterFacts) string {
+	var highest *version.Version
+
+	consider := func(v *version.Version) {
+		if highest == nil || highest.LessThan(v) {
+			highest = v
+		}
+	}
+
+	for _, n := range nodes {
+		if v, err := version.ParseSemantic(n.Status.NodeInfo.KubeletVersion); err == nil {
+			consider(v)
+		}
+	}
+
+	for _, n := range facts.nodes {
+		images, err := talos.KubernetesImages(n.activeConfig)
+		if err != nil {
+			continue
+		}
+
+		for _, image := range images {
+			if v, ok := plan.ImageVersion(image); ok {
+				consider(v)
+			}
+		}
+	}
+
+	if highest == nil {
+		return ""
+	}
+
+	return highest.String()
 }
 
 // applyObservation updates tc.Status from obs. Fields that were not observed keep their

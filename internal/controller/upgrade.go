@@ -63,10 +63,16 @@ func (r *TalosClusterReconciler) upgradeMachine(ctx context.Context, tc *talosv1
 	if !yes {
 		out.Problem = cmp.Or(
 			talos.UpgradeProblem(m.node.version, m.install.Version, obs.kubernetes),
+			// Everything of Kubernetes that runs has to go on running, not only the oldest of it.
+			talos.UpgradeProblem(m.node.version, m.install.Version, obs.kubernetesHighest),
 			talos.SecureBootInstallerProblem(*m.node.secureBoot, m.install.SecureBoot, m.install.Image),
 		)
 		if out.Problem == "" {
 			out.Problem = r.installerProblem(ctx, tc, m.install)
+		}
+
+		if obs.kubernetes == "" {
+			out.Unverified = "which Kubernetes every node runs was not read, so whether Talos " + m.install.Version + " runs it is not known"
 		}
 	}
 

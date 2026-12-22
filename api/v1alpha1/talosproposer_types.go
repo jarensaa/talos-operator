@@ -77,9 +77,10 @@ type ProposeVersions struct {
 	// +kubebuilder:default=Minor
 	// +optional
 	UpTo ProposeUpTo `json:"upTo,omitempty"`
-	// MinimumAge is how long a release has to have been known before it is proposed. It counts from
-	// when the proposer first saw it.
-	// +kubebuilder:default="72h"
+	// MinimumAge is how long the release of a next minor has to have been known before it is
+	// proposed. It counts from when the proposer first saw it. A patch release never waits: it may
+	// fix a vulnerability, and nothing here can tell.
+	// +kubebuilder:default="24h"
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="must not be negative"
 	// +optional
 	MinimumAge *metav1.Duration `json:"minimumAge,omitempty"`

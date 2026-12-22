@@ -487,9 +487,9 @@ If Flux applies your TalosCluster from a repository on GitHub, the cluster can p
 | Pull request | When | Label |
 |---|---|---|
 | Record the versions the cluster was adopted with | Once, if your files leave out what adoption filled in. It changes nothing in the cluster, and nothing else is proposed before it. | `talos-operator/record` |
-| Upgrade Talos or Kubernetes, to a patch release | A release is out for 72 hours, and the cluster is healthy and at rest | `talos-operator/patch` |
+| Upgrade Talos or Kubernetes, to a patch release | As soon as one is out and the cluster is healthy and at rest: it may fix a vulnerability | `talos-operator/patch` |
 | Prepare for the next release | The next minor needs something changed first | `talos-operator/migration` |
-| Upgrade Talos or Kubernetes, to the next minor | Nothing has to be changed first any more | `talos-operator/minor` |
+| Upgrade Talos or Kubernetes, to the next minor | Nothing has to be changed first any more, and the release has been out for `minimumAge`, 24 hours by default | `talos-operator/minor` |
 | Raise the version contract after the upgrade | Every node runs the new Talos, and `rollout.migrationDelay` is over | `talos-operator/migration` |
 
 - **Merging is the go-ahead.** The proposer never merges. To have patch releases merged by themselves, let a rule of your repository go by the label.
@@ -531,8 +531,8 @@ A release candidate is only proposed to a cluster with `versions.channel: Candid
      github:
        app: {appID: 1, installationID: 1}
      propose:
-       talos: {upTo: Minor, minimumAge: 72h}       # None, Patch or Minor
-       kubernetes: {upTo: Minor, minimumAge: 72h}
+       talos: {upTo: Minor, minimumAge: 24h}       # None, Patch or Minor; the wait is for minors only
+       kubernetes: {upTo: Minor, minimumAge: 24h}
    ```
 
    The kind arrives with the chart, so Flux has to apply this after it (`dependsOn`).
