@@ -208,6 +208,11 @@ func (r *TalosClusterReconciler) planKubernetes(ctx context.Context, tc *talosv1
 		hold(tc, talosv1alpha1.OperationKubernetesUpgrade, func(h *talosv1alpha1.Holds) { clear(h.Aborted) })
 	}
 
+	if result.MayStart() {
+		settings.NoBackup = r.noBackup(ctx, tc, talosv1alpha1.OperationKubernetesUpgrade)
+		result = plan.PlanKubernetes(planned, settings, passOf(obs))
+	}
+
 	// Last, because it asks upstream: an image that certainly does not exist is refused before a
 	// node is asked to pull it.
 	if result.MayStart() {

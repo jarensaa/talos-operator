@@ -459,6 +459,58 @@ gates:
 
 A gate that stays closed is bounded like every other wait. Before a node it ends in `Timeout` after `stepTimeout`; after a config change, Talos takes the change back when `tryTimeout` ends. If what a gate watches needs longer than that to settle after a node, such as storage that rebalances after a reboot, raise `stepTimeout`.
 
+### Backups
+
+An etcd backup is the only way back if an upgrade costs you the control plane. The operator doesn't take one: that stays with whatever you use today. It can refuse to start an upgrade without a recent one:
+
+```yaml
+spec:
+  backup:
+    requiredBefore: [TalosUpgrade, KubernetesUpgrade]
+    maxAge: 6h
+    object: { apiVersion: v1, kind: ConfigMap, namespace: backups, name: etcd-offsite }
+    takenAt: object.data.takenAt
+```
+
+`takenAt` is a CEL expression over the object, like a gate's, that gives when the newest backup was taken: an RFC 3339 string such as `2026-01-02T15:04:05Z`, or a timestamp. If the object is missing, the value isn't a time, or the backup is older than `maxAge`, the upgrade doesn't start. `RolloutBlocked` says why, with reason `BackupNotRecent`. Nothing is halted: the upgrade starts by itself once a recent backup is recorded. A backup that gets old while an upgrade runs doesn't stop it.
+
+Let the operator read the object, in the chart's values:
+
+```yaml
+gates:
+  rules:
+    - apiGroups: [""]
+      resources: ["configmaps"]
+      resourceNames: ["etcd-offsite"]
+      verbs: ["get"]
+```
+
+The check is off until you add `spec.backup`. While upgrades are enabled, the `BackupRequired` condition says whether both kinds wait for a backup, and is `False` if either doesn't.
+
+**What to record.** The operator believes the time it reads, so write it as the last step of the job that gets the backup out of the cluster:
+
+- *Look at the copy outside the cluster*, not at the one it was made from. Storage that runs in the cluster is lost with it.
+- *Record when that snapshot was taken*, not when the job ran. A mirror job succeeds just as well when all it finds is yesterday's snapshot. For the same reason a CronJob's `lastSuccessfulTime` is a poor thing to point `takenAt` at.
+- *Check that it is whole*, for example with `etcdutl snapshot status`.
+
+That step can be as small as this, with a ServiceAccount that may write the ConfigMap:
+
+```bash
+kubectl -n backups create configmap etcd-offsite --from-literal=takenAt="$TAKEN_AT" --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Set `maxAge` a little above the time between two backups plus the time it takes to copy one out. A restore takes the cluster back to the backup, and what was created since is gone from Kubernetes: volumes made since are still on the storage, with nothing that refers to them. Back up often enough that you could live with that.
+
+**Keep outside the cluster**, next to the backups: the cluster's secrets bundle (the Secret `my-cluster-talos-secrets`), and the key the backups are encrypted with. A snapshot holds every Secret of the cluster, so do encrypt it.
+
+**Restoring** is done with `talosctl`, following Talos's disaster recovery guide, and not by the operator. Three things to do around it:
+
+1. Pick a snapshot from before the upgrade began. One taken during an upgrade holds that upgrade, and the operator carries on with it.
+2. Put the version the snapshot ran back in Git before the cluster is up again. Otherwise your delivery tool asks for the upgrade again, and the operator starts it.
+3. Expect the operator to refuse the version if nodes already run a newer one: it doesn't downgrade. A snapshot loads into the etcd of a newer Talos, but not the other way round.
+
+Try it on a cluster you can lose before you rely on it.
+
 ### Hooks
 
 ```yaml

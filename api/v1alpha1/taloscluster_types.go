@@ -296,6 +296,35 @@ type RolloutGate struct {
 	Expression string `json:"expression"`
 }
 
+// BackedUpOperation is a kind of operation that can be made to wait for a backup.
+// +kubebuilder:validation:Enum=TalosUpgrade;KubernetesUpgrade
+type BackedUpOperation string
+
+// Backup says where whoever backs up etcd records when the newest backup was taken, and how old
+// it may be when an upgrade starts. The operator only reads that; it neither takes a backup nor
+// looks at one. It needs permission to get the object; the chart grants what its gates.rules
+// value lists.
+type Backup struct {
+	// RequiredBefore lists the operations that do not start without a recent backup. One that has
+	// started is not held up by a backup that gets old meanwhile.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +listType=set
+	RequiredBefore []BackedUpOperation `json:"requiredBefore"`
+	// MaxAge is how old the newest backup may be when an operation starts.
+	// +kubebuilder:validation:XValidation:rule="duration(self) > duration('0s')",message="maxAge must be positive"
+	MaxAge metav1.Duration `json:"maxAge"`
+	// Object is where the time of the newest backup is recorded, e.g. a ConfigMap written once the
+	// backup was seen to be complete outside the cluster.
+	Object GateObject `json:"object"`
+	// TakenAt is a CEL expression over the object, as "object", that gives when the newest backup
+	// was taken: a timestamp, or an RFC 3339 string such as object.data.takenAt holds. An object
+	// or a field that is not there, or anything that is not a time, counts as no backup.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	TakenAt string `json:"takenAt"`
+}
+
 // Hook is a Job the operator runs and waits for.
 type Hook struct {
 	// Name of the hook, used in the Job's name and in conditions.
@@ -412,6 +441,11 @@ type TalosClusterSpec struct {
 	// +kubebuilder:default={}
 	// +optional
 	Rollout Rollout `json:"rollout,omitempty"`
+
+	// Backup keeps upgrades from starting without a recent backup of etcd. The operator takes none
+	// itself (docs/scope.md §8.5.4).
+	// +optional
+	Backup *Backup `json:"backup,omitempty"`
 
 	// Paused stops all mutating actions immediately.
 	// +optional

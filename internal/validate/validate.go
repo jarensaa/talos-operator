@@ -470,7 +470,7 @@ func (c *check) upstream() {
 	}
 }
 
-// policy checks the parts of spec.rollout the API server takes as they are: a schedule, a time
+// policy checks the parts of spec.rollout and spec.backup the API server takes as they are: a schedule, a time
 // zone and an expression are strings to it.
 func (c *check) policy() {
 	ro := c.tc.Spec.Rollout
@@ -487,6 +487,12 @@ func (c *check) policy() {
 	for _, gate := range ro.Gates {
 		if err := gates.Check(gate.Expression); err != nil {
 			c.problem("rollout: gate %s: %v", gate.Name, err)
+		}
+	}
+
+	if backup := c.tc.Spec.Backup; backup != nil {
+		if err := gates.CheckTime(backup.TakenAt); err != nil {
+			c.problem("backup: takenAt: %v", err)
 		}
 	}
 }

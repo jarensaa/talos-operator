@@ -58,6 +58,73 @@ spec:
           spec:
             description: TalosClusterSpec defines the desired state of TalosCluster.
             properties:
+              backup:
+                description: |-
+                  Backup keeps upgrades from starting without a recent backup of etcd. The operator takes none
+                  itself (docs/scope.md §8.5.4).
+                properties:
+                  maxAge:
+                    description: MaxAge is how old the newest backup may be when an
+                      operation starts.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: maxAge must be positive
+                      rule: duration(self) > duration('0s')
+                  object:
+                    description: |-
+                      Object is where the time of the newest backup is recorded, e.g. a ConfigMap written once the
+                      backup was seen to be complete outside the cluster.
+                    properties:
+                      apiVersion:
+                        description: APIVersion of the object, e.g. ceph.rook.io/v1.
+                        minLength: 1
+                        type: string
+                      kind:
+                        description: Kind of the object, e.g. CephCluster.
+                        minLength: 1
+                        type: string
+                      name:
+                        description: Name of the object.
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace of the object; empty for a cluster-scoped
+                          one.
+                        type: string
+                    required:
+                    - apiVersion
+                    - kind
+                    - name
+                    type: object
+                  requiredBefore:
+                    description: |-
+                      RequiredBefore lists the operations that do not start without a recent backup. One that has
+                      started is not held up by a backup that gets old meanwhile.
+                    items:
+                      description: BackedUpOperation is a kind of operation that can
+                        be made to wait for a backup.
+                      enum:
+                      - TalosUpgrade
+                      - KubernetesUpgrade
+                      type: string
+                    maxItems: 2
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  takenAt:
+                    description: |-
+                      TakenAt is a CEL expression over the object, as "object", that gives when the newest backup
+                      was taken: a timestamp, or an RFC 3339 string such as object.data.takenAt holds. An object
+                      or a field that is not there, or anything that is not a time, counts as no backup.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                required:
+                - maxAge
+                - object
+                - requiredBefore
+                - takenAt
+                type: object
               clusterName:
                 description: ClusterName is the Talos/Kubernetes cluster name. Optional
                   while observing; immutable once set.

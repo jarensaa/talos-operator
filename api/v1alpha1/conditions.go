@@ -60,6 +60,10 @@ const (
 	// the cluster runs to the versions its spec asks for (docs/scope.md §7.5). While a Talos or
 	// Kubernetes upgrade is in flight its reason is Upgrading, never UpToDate.
 	ConditionVersionsReachable = "VersionsReachable"
+	// ConditionBackupRequired reports, while upgrades are enabled, whether both kinds of upgrade
+	// wait for a recent backup of etcd (docs/scope.md §8.5.4). It is about what the spec asks for:
+	// that no recent backup is known is said by RolloutBlocked, when an upgrade is due.
+	ConditionBackupRequired = "BackupRequired"
 	// ConditionMembershipCurrent reports whether the cluster's machines are the ones that are
 	// declared: every TalosMachine that is Present is a member, and none that is Removed still is
 	// (docs/scope.md §7.6, §7.7).
@@ -161,6 +165,11 @@ const (
 	ReasonAwaitingKubernetesUpgrade = "AwaitingKubernetesUpgrade"
 	// ReasonOutsideWindow: no maintenance window is open (docs/scope.md §6.4).
 	ReasonOutsideWindow = "OutsideWindow"
+	// Reasons of BackupRequired.
+	ReasonRequired    = "Required"
+	ReasonNotRequired = "NotRequired"
+	// ReasonBackupNotRecent: spec.backup asks for a recent backup of etcd, and none is known.
+	ReasonBackupNotRecent = "BackupNotRecent"
 	// Reasons of TalosUpToDate and KubernetesUpToDate. Upgrading is one of VersionsReachable too.
 	ReasonUpgrading        = "Upgrading"
 	ReasonUpgradesDisabled = "UpgradesDisabled"

@@ -171,6 +171,12 @@ func (r *TalosClusterReconciler) planUpgrade(ctx context.Context, tc *talosv1alp
 	settings := plan.UpgradeSettings{Skipped: holds.Skipped, Aborted: holds.Aborted, Policy: obs.policy}
 	result := plan.PlanUpgrade(planned, settings, passOf(obs))
 
+	// Asked before anything outside the cluster is: an upgrade that waits for a backup asks nobody.
+	if result.MayStart() {
+		settings.NoBackup = r.noBackup(ctx, tc, talosv1alpha1.OperationTalosUpgrade)
+		result = plan.PlanUpgrade(planned, settings, passOf(obs))
+	}
+
 	// Nothing else stands in the way: now, and only now, every machine of the plan is asked
 	// whether it would boot what it is about to be given. The planner decides again with the
 	// answers, and one machine that would not refuses the upgrade of all of them.

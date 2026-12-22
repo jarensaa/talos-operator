@@ -255,6 +255,10 @@ func TestProblems(t *testing.T) {
 			r.rollout = "gates:\n  - name: storage\n    object: {apiVersion: v1, kind: ConfigMap, name: storage}\n" +
 				"    expression: object.data.health =="
 		}), nil, upstream(), "gate storage: the expression does not compile"},
+		{"a backup whose time is none", with(func(r *repository) {
+			r.extra = "backup:\n  requiredBefore: [TalosUpgrade]\n  maxAge: 6h\n" +
+				"  object: {apiVersion: v1, kind: ConfigMap, name: etcd-offsite}\n  takenAt: object.data.takenAt != ''"
+		}), nil, upstream(), "backup: takenAt: the expression is a bool"},
 		// A config document Talos does not take.
 		{"a config that does not render", with(func(r *repository) {
 			r.patch = "- inline: |\n    apiVersion: v1alpha1\n    kind: NoSuchConfig\n    name: x"

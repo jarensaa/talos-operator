@@ -260,6 +260,8 @@ type UpgradeSettings struct {
 	// Skipped and Aborted map a machine to the installer image a human skipped for it, or whose
 	// upgrade a human aborted. Neither is started again; any other image is.
 	Skipped, Aborted map[string]string
+	// NoBackup says why there is no recent backup of etcd although spec.backup asks for one.
+	NoBackup string
 	// Policy is the user's rollout policy as it stands now (docs/scope.md §6.4).
 	Policy Policy
 }
@@ -344,6 +346,7 @@ func PlanUpgrade(machines []UpgradeMachine, s UpgradeSettings, p Pass) Upgrade {
 		s.Policy.block(),
 		staleBlock(stale),
 		abortedBlock(out.AbortStands, "the upgrade to this installer"),
+		backupBlock(s.NoBackup),
 		gateBlock(RebootGate(p, pending[0].Node).And(s.Policy.Gates())),
 	)
 

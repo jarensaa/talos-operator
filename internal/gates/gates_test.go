@@ -20,6 +20,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jarensaa/talos-operator/internal/gates"
 )
@@ -135,5 +136,38 @@ func TestCheck(t *testing.T) {
 		if ok, err := gates.Evaluate(context.Background(), `object.ok`, map[string]any{"ok": true}); err != nil || !ok {
 			t.Fatalf("got %v, %v", ok, err)
 		}
+	}
+}
+
+func TestEvaluateTime(t *testing.T) {
+	object := map[string]any{"data": map[string]any{
+		"at": "2026-01-02T15:04:05Z", "local": "2026-01-02T16:04:05+01:00", "word": "hunter2", "number": int64(7),
+	}}
+	want := time.Date(2026, 1, 2, 15, 4, 5, 0, time.UTC)
+
+	for _, expression := range []string{`object.data.at`, `timestamp(object.data.at)`, `object.data.local`} {
+		if got, err := gates.EvaluateTime(context.Background(), expression, object); err != nil || !got.Equal(want) {
+			t.Errorf("%s: got %s, %v", expression, got, err)
+		}
+	}
+
+	for expression, problem := range map[string]string{
+		`object.data.word`: "RFC 3339", `object.data.number`: "not a time", `object.data.none`: "no such key",
+		`1 + 1`: "not a time", `object.`: "does not compile",
+	} {
+		_, err := gates.EvaluateTime(context.Background(), expression, object)
+		if err == nil || !strings.Contains(err.Error(), problem) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: got %v, want %q and no value", expression, err, problem)
+		}
+	}
+
+	if _, err := gates.EvaluateTime(context.Background(), `object.data.at`, nil); err == nil {
+		t.Error("no object gives no time")
+	}
+
+	// What an expression may give depends on what it is asked for, not on who asked first.
+	const text = `"text"`
+	if gates.CheckTime(text) != nil || gates.Check(text) == nil || gates.CheckTime(`true`) == nil {
+		t.Error("a string may be a time and is no gate, and a boolean the other way round")
 	}
 }

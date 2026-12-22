@@ -19,10 +19,13 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -80,37 +83,16 @@ func (r *TalosClusterReconciler) gateClosed(ctx context.Context, gate talosv1alp
 	ctx, cancel := context.WithTimeout(ctx, gateReadTimeout)
 	defer cancel()
 
-	ref := gate.Object
-	what := fmt.Sprintf("%s %s", ref.Kind, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name})
-
 	if err := gates.Check(gate.Expression); err != nil {
 		return err.Error()
 	}
 
-	gv, err := schema.ParseGroupVersion(ref.APIVersion)
-	if err != nil {
-		return fmt.Sprintf("apiVersion %q: %v", ref.APIVersion, err)
+	obj, what, why := r.readNamed(ctx, gate.Object)
+	if why != "" {
+		return why
 	}
 
-	obj := &unstructured.Unstructured{}
-	obj.SetGroupVersionKind(gv.WithKind(ref.Kind))
-
-	// Uncached: a gate may name any kind, and a cache would watch every object of it.
-	switch err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, obj); {
-	case err == nil:
-	case apierrors.IsNotFound(err):
-		return what + " does not exist"
-	case apierrors.IsForbidden(err):
-		return fmt.Sprintf("the operator may not read %s; grant it get on the kind in the chart's gates.rules", what)
-	case meta.IsNoMatchError(err):
-		return fmt.Sprintf("the cluster has no kind %s in %s", ref.Kind, ref.APIVersion)
-	default:
-		logf.FromContext(ctx).Info("reading a gate's object failed", "gate", gate.Name, "error", err.Error())
-
-		return fmt.Sprintf("%s could not be read: %v", what, err)
-	}
-
-	open, err := gates.Evaluate(ctx, gate.Expression, obj.Object)
+	open, err := gates.Evaluate(ctx, gate.Expression, obj)
 	switch {
 	case err != nil:
 		return err.Error()
@@ -119,4 +101,98 @@ func (r *TalosClusterReconciler) gateClosed(ctx context.Context, gate talosv1alp
 	}
 
 	return ""
+}
+
+// noBackup says why there is no recent backup of etcd that an operation of this type may start
+// on, or returns "" when there is one, or none is asked for. As with a gate, everything that
+// keeps the time of the backup from being known is an answer: there is none.
+func (r *TalosClusterReconciler) noBackup(ctx context.Context, tc *talosv1alpha1.TalosCluster, of talosv1alpha1.OperationType) string {
+	if !needsBackup(tc, of) {
+		return ""
+	}
+
+	backup := tc.Spec.Backup
+
+	ctx, cancel := context.WithTimeout(ctx, gateReadTimeout)
+	defer cancel()
+
+	const unknown = "spec.backup asks for a recent backup of etcd, and when the newest was taken is not known: "
+
+	if err := gates.CheckTime(backup.TakenAt); err != nil {
+		return unknown + err.Error()
+	}
+
+	obj, what, why := r.readNamed(ctx, backup.Object)
+	if why != "" {
+		return unknown + why
+	}
+
+	taken, err := gates.EvaluateTime(ctx, backup.TakenAt, obj)
+	if err != nil {
+		return unknown + what + ": " + err.Error()
+	}
+
+	return plan.BackupProblem(taken, backup.MaxAge.Duration, r.now())
+}
+
+// reportBackupRequired owns BackupRequired: an upgrade that starts whether or not there is a backup should
+// not come as a surprise to whoever enabled upgrades.
+func reportBackupRequired(tc *talosv1alpha1.TalosCluster) {
+	if !tc.Spec.Management.MayUpgrade() {
+		meta.RemoveStatusCondition(&tc.Status.Conditions, talosv1alpha1.ConditionBackupRequired)
+
+		return
+	}
+
+	var without []string
+
+	for _, of := range []talosv1alpha1.OperationType{talosv1alpha1.OperationTalosUpgrade, talosv1alpha1.OperationKubernetesUpgrade} {
+		if !needsBackup(tc, of) {
+			without = append(without, string(of))
+		}
+	}
+
+	if len(without) > 0 {
+		setCondition(&tc.Status, tc.Generation, talosv1alpha1.ConditionBackupRequired, metav1.ConditionFalse, talosv1alpha1.ReasonNotRequired,
+			strings.Join(without, " and ")+" starts without asking for a recent backup of etcd; spec.backup makes it wait for one")
+
+		return
+	}
+
+	setCondition(&tc.Status, tc.Generation, talosv1alpha1.ConditionBackupRequired, metav1.ConditionTrue, talosv1alpha1.ReasonRequired,
+		"no upgrade starts unless the newest backup of etcd was taken within "+tc.Spec.Backup.MaxAge.Duration.String())
+}
+
+func needsBackup(tc *talosv1alpha1.TalosCluster, of talosv1alpha1.OperationType) bool {
+	return tc.Spec.Backup != nil && slices.Contains(tc.Spec.Backup.RequiredBefore, talosv1alpha1.BackedUpOperation(of))
+}
+
+// readNamed reads the object a user named for the operator to look at. It returns what the object
+// is called in a message, and why it could not be read, if it could not.
+func (r *TalosClusterReconciler) readNamed(ctx context.Context, ref talosv1alpha1.GateObject) (obj map[string]any, what, why string) {
+	what = fmt.Sprintf("%s %s", ref.Kind, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name})
+
+	gv, err := schema.ParseGroupVersion(ref.APIVersion)
+	if err != nil {
+		return nil, what, fmt.Sprintf("apiVersion %q: %v", ref.APIVersion, err)
+	}
+
+	read := &unstructured.Unstructured{}
+	read.SetGroupVersionKind(gv.WithKind(ref.Kind))
+
+	// Uncached: a user may name any kind, and a cache would watch every object of it.
+	switch err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: ref.Namespace, Name: ref.Name}, read); {
+	case err == nil:
+		return read.Object, what, ""
+	case apierrors.IsNotFound(err):
+		return nil, what, what + " does not exist"
+	case apierrors.IsForbidden(err):
+		return nil, what, fmt.Sprintf("the operator may not read %s; grant it get on the kind in the chart's gates.rules", what)
+	case meta.IsNoMatchError(err):
+		return nil, what, fmt.Sprintf("the cluster has no kind %s in %s", ref.Kind, ref.APIVersion)
+	default:
+		logf.FromContext(ctx).Info("reading an object the spec names failed", "object", what, "error", err.Error())
+
+		return nil, what, fmt.Sprintf("%s could not be read: %v", what, err)
+	}
 }
