@@ -1242,7 +1242,7 @@ Decided 2026-10-08:
    - **The operator raising the contract by itself** after an upgrade. It would change the spec, or run something the spec does not say, and it ends the way back to the previous system.
    - **Refusing every minor until a human confirms it.** One confirmation for a whole release is given without reading. One for each thing that may apply can be answered.
 
-32. **Where Flux applies the repository, the operator opens the pull requests** (proposed 2026-12-22, asked for by the owner; the design is decided when it is merged). §16 has it. The way through a release is a series of changes to files, and only the cluster knows which is next. What was decided before and how it stands:
+32. **Where Flux applies the repository, the operator opens the pull requests** (asked for by the owner 2026-12-22, who also decided that the operator validates and an optional pod beside it proposes; the rest of the design is decided when it is merged). §16 has it. The way through a release is a series of changes to files, and only the cluster knows which is next. What was decided before and how it stands:
    - **2, 26: the operator does not choose versions.** It now proposes one. What a cluster runs is still what its spec names, and a human still puts it there, by merging. `autoUpgrade` stays dropped.
    - **9: delivery-agnostic.** It stays so for everything the operator does to a cluster. Only the proposer knows of Flux, and nothing depends on the proposer.
    - **14: the operator writes no spec once a cluster is adopted.** It stays so. The proposer has no permission to.
@@ -1250,7 +1250,7 @@ Decided 2026-10-08:
    - **29: `bump` in a scheduled job** stays for repositories without the proposer. A repository should have one of the two, or Renovate, for these versions, and not more.
 
    Rejected:
-   - **In the operator's own process.** Simpler to install, and it would put a credential that writes to the repository beside one that owns every node.
+   - **In the operator's own process, or a container in its pod.** Simpler to install, and it would put a credential that writes to the repository beside one that owns every node.
    - **Pushing to the branch Flux reads**, patches included. Unattended merging is the repository's rules to allow, where its owner can see and stop it.
    - **Flux's image automation** (`ImagePolicy`, `ImageUpdateAutomation`). It sets a marked value to the newest tag. It knows nothing of the order, the checks or the cluster, and cannot make a migration.
    - **Any Git host from the start, and Argo CD.** The interface leaves room for them; each has to be tested to be supported.
@@ -1596,7 +1596,16 @@ For Talos 1.14 to 1.15 with Kubernetes 1.38 to follow, that is: a pull request f
 
 ### 16.2 A process of its own
 
-The pull requests are opened by a second Deployment of the chart, the **proposer**: the same image, `manager propose`, off unless switched on.
+Decided by the owner on 2026-12-22: **the operator validates, and an optional companion for Flux proposes.** The operator stays what it is. Where the chart is told to (`flux.enabled`, off by default) it also deploys the companion, the **proposer**: a pod of its own with the same image, `manager propose`. What it changes is files in the repository, through pull requests, and never an object in the cluster.
+
+| | Says | Does not |
+|---|---|---|
+| Operator | whether a version can be reached, what stands in the way of the next one, whether the last change worked; and refuses what cannot work, whoever asked for it | know of Flux, Git or the proposer |
+| Proposer | which change to the files comes next, as a pull request | decide whether an upgrade is safe: it reads that from the operator's status |
+
+With the switch off, none of it is installed: no pod, no permission, no `TalosProposer` kind.
+
+It is a pod and not a second container in the operator's. Containers of one pod share its ServiceAccount, its network and its life, and the permissions are what is to be kept apart. It would also run once for each of the operator's two replicas.
 
 The operator holds `os:admin` on every node and the cluster's CA keys, and talks to nothing outside but the catalog (§7.5). A credential that writes to a repository, a connection to a Git host, and a parser for whatever that repository holds do not belong in that process. Nor does the operator need them: what it works out is in status.
 
