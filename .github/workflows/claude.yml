@@ -30,6 +30,96 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  go-toolchain:
+    # Only Jensbot's own request, only on a pull request, as for the fix
+    # job. The request names no trigger, so the fix job never answers it.
+    # The job runs no code of the repository's: go mod edit only rewrites
+    # go.mod files, and Go is the release Jensbot names, so it fetches no
+    # other.
+    if: >-
+      github.event.issue.pull_request &&
+      github.triggering_actor == 'jarensaa-bot[bot]' &&
+      github.event.comment.user.login == 'jarensaa-bot[bot]' &&
+      contains(github.event.comment.body, '<!-- jensbot:go-toolchain ')
+    runs-on: ubuntu-latest
+    # The fixer App's token, which pushes, is in the environment.
+    environment: claude
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Read Jensbot's request
+        id: request
+        # Jensbot names the head it checked and the Go release. A push since,
+        # or a re-run of an old request, is no request.
+        env:
+          BODY: ${{ github.event.comment.body }}
+          GH_TOKEN: ${{ secrets.JENSBOT_FIXER_TOKEN }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          head=$(printf '%s\n' "$BODY" | sed -n 's/^<!-- jensbot:head \([0-9a-f]\{40\}\) -->$/\1/p' | tail -n 1)
+          version=$(printf '%s\n' "$BODY" | sed -n 's/^<!-- jensbot:go-toolchain \(go1\.[0-9]\{1,4\}\.[0-9]\{1,4\}\) -->$/\1/p' | tail -n 1)
+          if [ -z "$head" ] || [ -z "$version" ]; then echo "::error::Jensbot's request names no head or no Go release."; exit 1; fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
+          if [ "$(jq -r '.head.repo.full_name == .base.repo.full_name' <<<"$pr")" != true ]; then
+            echo "::error::The pull request is from a fork."; exit 1
+          fi
+          if [ "$(jq -r .head.sha <<<"$pr")" != "$head" ]; then
+            echo "::error::The branch moved on from $head, the head Jensbot checked."; exit 1
+          fi
+          {
+            echo "head=$head"
+            echo "ref=$(jq -r .head.ref <<<"$pr")"
+            echo "version=$version"
+            echo "go-version=${version#go}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.request.outputs.head }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ steps.request.outputs.go-version }}
+          cache: false
+      - name: Set the toolchain
+        env:
+          GH_TOKEN: ${{ secrets.JENSBOT_FIXER_TOKEN }}
+          HEAD_SHA: ${{ steps.request.outputs.head }}
+          REF: ${{ steps.request.outputs.ref }}
+          VERSION: ${{ steps.request.outputs.version }}
+          # The Go just set up, and no other: a go.mod that needs a newer
+          # one is left as it is, before go reads it.
+          GOTOOLCHAIN: local
+          GOFLAGS: ""
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          want=${VERSION#go}
+          # Whether $1 is an older Go than $want.
+          older() { [ "$1" != "$want" ] && [ "$(printf '%s\n%s\n' "$1" "$want" | sort -V | tail -n 1)" = "$want" ]; }
+          : > "$RUNNER_TEMP/entries"
+          while IFS= read -r -d '' mod; do
+            case "/$mod" in */vendor/* | */testdata/* | */node_modules/*) continue ;; esac
+            have=$(sed -n 's/^go[[:space:]]\{1,\}\([0-9][0-9a-z.]*\)[[:space:]]*$/\1/p' "$mod" | head -n 1)
+            toolchain=$(sed -n 's/^toolchain[[:space:]]\{1,\}go\([0-9][0-9a-z.]*\)[[:space:]]*$/\1/p' "$mod" | head -n 1)
+            if [ -z "$have" ]; then echo "$mod names no Go version: leaving it."; continue; fi
+            if ! older "$have" || { [ -n "$toolchain" ] && ! older "$toolchain"; }; then
+              echo "$mod already uses Go $want or newer."; continue
+            fi
+            go mod edit -toolchain="$VERSION" "$mod"
+            if git diff --quiet -- "$mod"; then continue; fi
+            blob=$(base64 -w 0 < "$mod" | jq -Rs '{content: ., encoding: "base64"}' | gh api "$repo/git/blobs" --input - --jq .sha)
+            jq -n --arg path "$mod" --arg sha "$blob" '{path: $path, mode: "100644", type: "blob", sha: $sha}' >> "$RUNNER_TEMP/entries"
+            echo "Set the toolchain of $mod to $VERSION."
+          done < <(git ls-files -z -- ':(glob)**/go.mod')
+          if [ ! -s "$RUNNER_TEMP/entries" ]; then echo "::notice::Every go.mod already uses $VERSION or newer."; exit 0; fi
+          tree=$(jq -s --arg base "$(git rev-parse "$HEAD_SHA^{tree}")" '{base_tree: $base, tree: .}' "$RUNNER_TEMP/entries" | gh api "$repo/git/trees" --input - --jq .sha)
+          commit=$(jq -n --arg tree "$tree" --arg parent "$HEAD_SHA" --arg message "build(deps): use $VERSION" '{message: $message, tree: $tree, parents: [$parent]}' | gh api "$repo/git/commits" --input - --jq .sha)
+          # The branch moves only if it is still at the head Jensbot checked.
+          gh api --method PATCH "$repo/git/refs/heads/$REF" -f sha="$commit" -F force=false > /dev/null
+          echo "Pushed $commit."
   fix:
     # Only Jensbot's own request, only on a pull request. Its comment is the
     # only thing that reaches Claude here; other comments never start a run.
