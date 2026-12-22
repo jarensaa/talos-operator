@@ -63,7 +63,7 @@ A Kubernetes operator that manages Talos Linux clusters declaratively through CR
 
 **The design source of truth is [docs/scope.md](docs/scope.md).** Read the relevant section before implementing anything. If the implementation needs to diverge from it, update the doc in the same change.
 
-Milestones are tracked as beads epics; run `bd ready` for unblocked work. No milestone is open: what is left is in docs/scope.md §10 under "Later" (PKI rotation) and "Owned by no milestone" (restarting etcd for a changed argument, among others). Bootstrapping a cluster and the rest of the old M9 are out of scope (§12.26).
+Milestones are tracked as beads epics; run `bd ready` for unblocked work. M12 to M14, following new Talos and Kubernetes releases, are proposed in docs/scope.md §15 and not started. What else is left is in §10 under "Later" (PKI rotation) and "Owned by no milestone" (restarting etcd for a changed argument, among others). Bootstrapping a cluster and the rest of the old M9 are out of scope (§12.26).
 
 ## This repository is public
 

@@ -403,8 +403,10 @@ bumped=$(docker run ... bump --patch clusters/my-cluster)
 
 It exits with 0 when it wrote a version or there is none newer to take, with 1 when it wrote none because a newer release could not be taken for a reason that is not a rule of Talos or Kubernetes, or because the manifests have a problem as they are, and with 2 when the files cannot be read or written. A kubelet image that is not published yet is the usual reason for a 1, and the next run finds it.
 
-Three things to know:
+Five things to know:
 
+- **The version has to be written in the TalosCluster itself.** With Flux, that is a TalosCluster in a file its Kustomization applies as it is. If a `patches` entry of the Flux Kustomization or a Kustomize overlay sets the versions, the command does not see that it does: it can write into a file whose version is overridden, and the cluster stays where it is. A version filled in by `postBuild.substitute` is refused. In both cases, move the versions into the TalosCluster, or bump them another way.
+- **It leaves `configGeneration.versionContract` alone.** An upgrade does not need it raised. Do not raise it by hand either: the operator refuses that for control planes (`ProtectedChange`), and `validate` does not warn about it yet.
 - **It reads the file, not the cluster.** A second bump can be committed before the first is rolled out. The operator then goes from what the nodes run to what the spec says in one plan, Kubernetes one minor at a time. To have one upgrade finish before the next is proposed, let the script wait while `status.versions.plan` of the TalosCluster lists a step.
 - **It takes a release the day it is out.** Neither Image Factory nor the Kubernetes release site says how old a release is. The Renovate example waits some days; if you want that, use it instead.
 - **A minor is a decision.** A new minor of Kubernetes removes APIs and flags, and one of Talos changes more than a patch does. The operator refuses a Kubernetes upgrade that would strand what the cluster uses, but it cannot read release notes. The example workflow pushes patch releases by themselves with `--patch`; run the command without it where a human looks at the result, such as in a job that opens a pull request.
