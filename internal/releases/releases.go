@@ -1,0 +1,304 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+// Package releases is what each Talos and Kubernetes minor asks of a cluster before and after an
+// upgrade to it, as far as Talos's own rules and go-kubernetes do not say it (docs/scope.md §15.2).
+//
+// There is a record for every minor this operator upgrades to. It decides every section of the
+// upstream release notes; which sections there are is in outlines/, written by hack/notes, and a
+// test holds the two together. The package is pure: it is handed what was read of the machines.
+package releases
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/config"
+	"k8s.io/apimachinery/pkg/util/version"
+)
+
+// The products that have records.
+const (
+	Talos      = "talos"
+	Kubernetes = "kubernetes"
+)
+
+// Verdict is what was decided about a section of the release notes.
+type Verdict string
+
+const (
+	// NotAffected: nothing the operator does or a cluster declares depends on it.
+	NotAffected Verdict = "NotAffected"
+	// Handled: the operator had to change, and did. Entry.Test names what shows it.
+	Handled Verdict = "Handled"
+	// Check: a cluster may have to change something first, and the operator can tell. An upgrade
+	// is refused while a machine has it, and while it cannot be told whether one does.
+	Check Verdict = "Check"
+	// Acknowledge: a cluster may have to change something first, and the operator cannot tell. An
+	// upgrade waits until spec.versions.acknowledged lists the entry.
+	Acknowledge Verdict = "Acknowledge"
+	// Migrate: something is to change after the upgrade.
+	Migrate Verdict = "Migrate"
+)
+
+// Unlisted is the section of an entry about something the upstream notes do not say where the
+// outline looks.
+const Unlisted = "(not in the outline)"
+
+// Entry decides one section of a release's notes. A section may have several.
+type Entry struct {
+	// Section is the section as the outline names it.
+	Section string
+	Verdict Verdict
+	// Why is the reason for the verdict, for whoever reviews it.
+	Why string
+	// Test is the test that shows what is Handled.
+	Test string
+
+	// ID names what a cluster is asked about, such as "talos-1.15/ipvs". Only an entry that is
+	// asked about has one.
+	ID string
+	// Do says what is to be done, or to be made sure of, and Applies whether a machine has it. An
+	// Acknowledge without Applies is asked of every cluster.
+	Do      string
+	Applies func(Machine) Answer
+}
+
+// Record is the decisions about one minor of a product.
+type Record struct {
+	Product string
+	Minor   uint
+	Entries []Entry
+}
+
+// Name is the record's release as it is written: "Talos 1.15".
+func (r Record) Name() string {
+	if r.Product == Talos {
+		return fmt.Sprintf("Talos 1.%d", r.Minor)
+	}
+
+	return fmt.Sprintf("Kubernetes 1.%d", r.Minor)
+}
+
+// Machine is what is known of one machine of the cluster.
+type Machine struct {
+	Name         string
+	ControlPlane bool
+	// Config is the config the machine will start the new release with; nil when it is not known,
+	// and Unread then says why.
+	Config config.Config
+	Unread string
+	// Refused says why the target release's machinery refuses the machine's config; empty when it
+	// does not. The operator is built with that machinery.
+	Refused string
+	// SecureBoot and SELinuxEnforcing are nil when they were not read.
+	SecureBoot, SELinuxEnforcing *bool
+}
+
+// Answer is whether an entry applies to a machine. The zero value is no.
+type Answer struct {
+	Applies, Unknown bool
+	// Detail says what was found, or why it is not known. It is written to status and into pull
+	// requests: it names documents and fields, never a value.
+	Detail string
+}
+
+// Item is one entry that a cluster is asked about.
+type Item struct {
+	ID string
+	// Message is what was found and what to do about it.
+	Message string
+	// Machines are the machines it is about; empty when it is about the cluster.
+	Machines []string
+}
+
+func (i Item) String() string {
+	if len(i.Machines) == 0 {
+		return i.ID + ": " + i.Message
+	}
+
+	return i.ID + " (" + strings.Join(i.Machines, ", ") + "): " + i.Message
+}
+
+// Preflight is what stands before an upgrade.
+type Preflight struct {
+	// Findings has to be changed before the upgrade.
+	Findings []Item
+	// Unknown could not be told.
+	Unknown []Item
+	// Acknowledge is what a human has to say they looked at, and has not.
+	Acknowledge []Item
+	// Problem says that the way there has no record. Nothing was reviewed then.
+	Problem string
+}
+
+// Clear reports whether nothing stands before the upgrade.
+func (p Preflight) Clear() bool {
+	return p.Problem == "" && len(p.Findings)+len(p.Unknown)+len(p.Acknowledge) == 0
+}
+
+// Find is the record of a minor.
+func Find(product string, minor uint) (Record, bool) {
+	for _, r := range Records() {
+		if r.Product == product && r.Minor == minor {
+			return r, true
+		}
+	}
+
+	return Record{}, false
+}
+
+// Records are all there are.
+func Records() []Record { return slices.Concat(talosRecords, kubernetesRecords) }
+
+// Before says what stands before an upgrade of a product from one version to another: the entries
+// of every minor on the way. An upgrade within a minor has none.
+func Before(product, from, to string, acknowledged []string, machines []Machine) Preflight {
+	a, err := version.ParseGeneric(from)
+	if err != nil {
+		return Preflight{Problem: fmt.Sprintf("%q is no version", from)}
+	}
+
+	b, err := version.ParseGeneric(to)
+	if err != nil {
+		return Preflight{Problem: fmt.Sprintf("%q is no version", to)}
+	}
+
+	var records []Record
+
+	for minor := a.Minor() + 1; minor <= b.Minor(); minor++ {
+		r, ok := Find(product, minor)
+		if !ok {
+			return Preflight{Problem: fmt.Sprintf("this operator has no record of what %s asks for",
+				Record{Product: product, Minor: minor}.Name())}
+		}
+
+		records = append(records, r)
+	}
+
+	return before(records, acknowledged, machines)
+}
+
+func before(records []Record, acknowledged []string, machines []Machine) Preflight {
+	var out Preflight
+
+	for _, r := range records {
+		for _, e := range r.Entries {
+			if e.Verdict != Check && e.Verdict != Acknowledge {
+				continue
+			}
+
+			applies, unknown := ask(e, machines)
+
+			switch {
+			case e.Verdict == Check:
+				out.Findings = append(out.Findings, applies...)
+				out.Unknown = append(out.Unknown, unknown...)
+			case slices.Contains(acknowledged, e.ID):
+			case len(applies) > 0 || len(unknown) > 0:
+				// Whether it applies is not known: then a human says so, as if it did.
+				out.Acknowledge = append(out.Acknowledge, merge(e, applies, unknown))
+			}
+		}
+	}
+
+	return out
+}
+
+// merge is the one item an entry is acknowledged by, whatever its machines have of it.
+func merge(e Entry, items ...[]Item) Item {
+	out := Item{ID: e.ID, Message: e.Do}
+
+	for _, item := range slices.Concat(items...) {
+		out.Machines = append(out.Machines, item.Machines...)
+	}
+
+	slices.Sort(out.Machines)
+
+	return out
+}
+
+// ask puts an entry to every machine. Machines that answer the same are named together.
+func ask(e Entry, machines []Machine) (applies, unknown []Item) {
+	if e.Applies == nil {
+		return []Item{{ID: e.ID, Message: e.Do}}, nil
+	}
+
+	for _, m := range machines {
+		answer := e.Applies(m)
+
+		switch {
+		case answer.Unknown:
+			unknown = join(unknown, e.ID, "not known: "+answer.Detail, m.Name)
+		case answer.Applies:
+			message := e.Do
+			if answer.Detail != "" {
+				message = answer.Detail + ". " + e.Do
+			}
+
+			applies = join(applies, e.ID, message, m.Name)
+		}
+	}
+
+	return applies, unknown
+}
+
+func join(items []Item, id, message, machine string) []Item {
+	at := slices.IndexFunc(items, func(i Item) bool { return i.Message == message })
+	if at < 0 {
+		return append(items, Item{ID: id, Message: message, Machines: []string{machine}})
+	}
+
+	items[at].Machines = append(items[at].Machines, machine)
+
+	return items
+}
+
+// ContractID names the migration to the version contract of a Talos minor.
+func ContractID(minor uint) string { return fmt.Sprintf("%s-1.%d/version-contract", Talos, minor) }
+
+// After is what is to change once every node of the cluster runs a Talos version: the version
+// contract, while it is older than that. The documents every minor on the way introduced come with
+// it, which is why one migration stands for all of them (docs/scope.md §15.4).
+func After(talos, contract string) []Item {
+	runs, err := version.ParseGeneric(talos)
+	if err != nil {
+		return nil
+	}
+
+	pinned, err := version.ParseGeneric(contract)
+	if err != nil || pinned.Major() != runs.Major() || pinned.Minor() >= runs.Minor() {
+		return nil
+	}
+
+	var deprecated []string
+
+	for minor := pinned.Minor() + 1; minor <= runs.Minor(); minor++ {
+		if r, ok := Find(Talos, minor); ok && slices.ContainsFunc(r.Entries, func(e Entry) bool { return e.Verdict == Migrate }) {
+			deprecated = append(deprecated, r.Name())
+		}
+	}
+
+	if len(deprecated) == 0 {
+		return nil
+	}
+
+	return []Item{{
+		ID: ContractID(runs.Minor()),
+		Message: fmt.Sprintf("raise configGeneration.versionContract from %s to v1.%d: the config is written in a form that %s deprecated",
+			contract, runs.Minor(), strings.Join(deprecated, " and ")),
+	}}
+}

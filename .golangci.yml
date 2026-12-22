@@ -51,6 +51,11 @@ linters:
       - linters:
           - goconst
         path: _test\.go
+      # The release records are read as data too: a section next to what was decided about it.
+      - linters:
+          - goconst
+          - lll
+        path: internal/releases/(talos|kubernetes)\.go
     paths:
       - third_party$
       - builtin$

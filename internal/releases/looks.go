@@ -1,0 +1,439 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+package releases
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/config"
+)
+
+// What the entries ask of a machine. Each answers from what it was handed, says that it cannot
+// tell where something was not read, and never quotes a value of the config.
+
+func yes(format string, args ...any) Answer {
+	return Answer{Applies: true, Detail: fmt.Sprintf(format, args...)}
+}
+
+// inConfig asks a machine's config. A config that was not read leaves the question open.
+func inConfig(look func(cfg config.Config, m Machine) Answer) func(Machine) Answer {
+	return func(m Machine) Answer {
+		if m.Config == nil {
+			return Answer{Unknown: true, Detail: "its config was not read: " + m.Unread}
+		}
+
+		return look(m.Config, m)
+	}
+}
+
+// onControlPlanes asks control planes only.
+func onControlPlanes(look func(Machine) Answer) func(Machine) Answer {
+	return func(m Machine) Answer {
+		if !m.ControlPlane {
+			return Answer{}
+		}
+
+		return look(m)
+	}
+}
+
+// refusedConfig: the new release does not load the machine's config, and a node that cannot load
+// its config at boot does not come up.
+func refusedConfig(m Machine) Answer {
+	if m.Refused != "" {
+		return yes("the release refuses its config (%s)", m.Refused)
+	}
+
+	return Answer{}
+}
+
+func secureBoot(m Machine) Answer {
+	if m.SecureBoot == nil {
+		return Answer{Unknown: true, Detail: "whether its firmware has Secure Boot on was not read"}
+	}
+
+	return Answer{Applies: *m.SecureBoot}
+}
+
+func selinuxEnforcing(m Machine) Answer {
+	if m.SELinuxEnforcing == nil {
+		return Answer{Unknown: true, Detail: "whether it enforces SELinux was not read"}
+	}
+
+	return Answer{Applies: *m.SELinuxEnforcing}
+}
+
+// defaultTimeServers: the node keeps its time by Talos's default server.
+var defaultTimeServers = inConfig(func(cfg config.Config, _ Machine) Answer {
+	sync := cfg.NetworkTimeSyncConfig()
+
+	return Answer{Applies: sync == nil || !sync.Disabled() && len(sync.Servers()) == 0}
+})
+
+// dhcpv4: an interface of the node gets its address by DHCP, or Talos asks for one on every link
+// because the config configures none.
+var dhcpv4 = inConfig(func(cfg config.Config, _ Machine) Answer {
+	if resolver := cfg.NetworkResolverConfig(); resolver != nil && resolver.SearchDomains().IsPresent() {
+		return Answer{}
+	}
+
+	return Answer{Applies: cfg.RunDefaultDHCPOperators() || len(cfg.NetworkDHCPv4Configs()) > 0 || legacyDHCP(cfg)}
+})
+
+func legacyDHCP(cfg config.Config) bool {
+	if cfg.Machine() == nil {
+		return false
+	}
+
+	return slices.ContainsFunc(cfg.Machine().Network().Devices(), func(d config.Device) bool {
+		return !d.Ignore() && d.DHCP()
+	})
+}
+
+const (
+	multipathService = "multipathd"
+	multipathFile    = "multipath.conf"
+)
+
+// multipathInService: the config of multipathd is where its extension no longer reads it.
+var multipathInService = inConfig(func(cfg config.Config, _ Machine) Answer {
+	has := slices.ContainsFunc(cfg.ExtensionServiceConfigs(), func(c config.ExtensionServiceConfig) bool {
+		return c.Name() == multipathService
+	})
+	moved := slices.ContainsFunc(cfg.EtcFileConfigs(), func(c config.EtcFileConfig) bool { return c.Name() == multipathFile })
+
+	if !has || moved {
+		return Answer{}
+	}
+
+	return yes("it has an ExtensionServiceConfig %s and no EtcFileConfig %s", multipathService, multipathFile)
+})
+
+// serviceConfigSize: the config files of extension services share a file system of 1 MiB.
+var serviceConfigSize = inConfig(func(cfg config.Config, _ Machine) Answer {
+	const limit = 1 << 20
+
+	size := 0
+
+	for _, c := range cfg.ExtensionServiceConfigs() {
+		for _, f := range c.ConfigFiles() {
+			size += len(f.Content())
+		}
+	}
+
+	if size < limit {
+		return Answer{}
+	}
+
+	return yes("the files of its ExtensionServiceConfigs are larger than 1 MiB together")
+})
+
+// criFile is the legacy form of a customization of containerd's config.
+const criFile = "20-customization.part"
+
+// movedServerKeys are the settings of containerd's config version 3 that version 4 has elsewhere,
+// by section. Those of [debug] that are not listed stay where they are.
+var movedServerKeys = map[string]struct{ keys, to string }{
+	"metrics": {`address|grpc_histogram`, `io.containerd.server.v1.metrics`},
+	"grpc":    {`\w+`, `io.containerd.server.v1.grpc`},
+	"ttrpc":   {`\w+`, `io.containerd.server.v1.ttrpc`},
+	"debug":   {`address|uid|gid`, `io.containerd.server.v1.debug`},
+}
+
+var (
+	tomlHeader = regexp.MustCompile(`^\s*\[+\s*([^\]]+?)\s*\]+`)
+	tomlKey    = regexp.MustCompile(`^\s*([\w"'.-]+)\s*=`)
+)
+
+// movedSections lists the sections of a containerd config fragment whose settings version 4
+// ignores, unless the fragment sets them where version 4 has them too. It reads the lines of TOML
+// a person writes, tables and dotted keys, which is all that can name such a section.
+func movedSections(fragment string) []string {
+	var found []string
+
+	section := ""
+
+	for line := range strings.SplitSeq(fragment, "\n") {
+		if header := tomlHeader.FindStringSubmatch(line); header != nil {
+			section = header[1]
+
+			continue
+		}
+
+		key := tomlKey.FindStringSubmatch(line)
+		if key == nil {
+			continue
+		}
+
+		at, name := section, key[1]
+		if section == "" {
+			at, name, _ = strings.Cut(name, ".")
+		}
+
+		moved, known := movedServerKeys[at]
+		// An inline table, "metrics = {...}", has the keys behind it.
+		if !known || name != "" && !regexp.MustCompile("^(?:"+moved.keys+")$").MatchString(name) {
+			continue
+		}
+
+		if !strings.Contains(fragment, moved.to) && !slices.Contains(found, at) {
+			found = append(found, at)
+		}
+	}
+
+	return found
+}
+
+// containerdV3: a customization of containerd sets something where the new version ignores it.
+var containerdV3 = inConfig(func(cfg config.Config, _ Machine) Answer {
+	var where []string
+
+	for _, c := range cfg.CRICustomizationConfigs() {
+		for _, section := range movedSections(c.Content()) {
+			where = append(where, fmt.Sprintf("[%s] in CRICustomizationConfig %s", section, c.Name()))
+		}
+	}
+
+	if cfg.Machine() != nil {
+		files, err := cfg.Machine().Files()
+		if err != nil {
+			return Answer{Unknown: true, Detail: "its machine.files could not be read"}
+		}
+
+		for _, f := range files {
+			if strings.HasSuffix(f.Path(), criFile) {
+				for _, section := range movedSections(f.Content()) {
+					where = append(where, fmt.Sprintf("[%s] in machine.files %s", section, criFile))
+				}
+			}
+		}
+	}
+
+	if len(where) == 0 {
+		return Answer{}
+	}
+
+	slices.Sort(where)
+
+	return yes("it sets %s", strings.Join(slices.Compact(where), ", "))
+})
+
+// proxyWithoutIPVS: kube-proxy is told to use IPVS, and no config loads its module.
+var proxyWithoutIPVS = inConfig(func(cfg config.Config, _ Machine) Answer {
+	proxy := cfg.K8sProxyConfig()
+	if proxy == nil || !proxy.Enabled() {
+		return Answer{}
+	}
+
+	mode, _ := proxy.Config()["mode"].(string)
+	if proxy.Mode() != "ipvs" && mode != "ipvs" && !slices.Contains(proxy.ExtraArgs()["proxy-mode"], "ipvs") {
+		return Answer{}
+	}
+
+	if slices.ContainsFunc(cfg.KernelModuleConfigs(), func(c config.KernelModuleConfig) bool { return c.Name() == "ip_vs" }) {
+		return Answer{}
+	}
+
+	return yes("its config has kube-proxy in IPVS mode, and none loads the kernel module ip_vs")
+})
+
+// defaultImageGC: neither threshold of the kubelet's image garbage collection is set.
+var defaultImageGC = inConfig(func(cfg config.Config, _ Machine) Answer {
+	extra := kubeletConfig(cfg)
+	_, high := extra["imageGCHighThresholdPercent"]
+	_, low := extra["imageGCLowThresholdPercent"]
+
+	return Answer{Applies: !high && !low}
+})
+
+// reservedWithoutMemory: the kubelet's systemReserved says something, and nothing of memory.
+var reservedWithoutMemory = inConfig(func(cfg config.Config, _ Machine) Answer {
+	reserved, ok := kubeletConfig(cfg)["systemReserved"].(map[string]any)
+	_, memory := reserved["memory"]
+
+	return Answer{Applies: ok && !memory}
+})
+
+func kubeletConfig(cfg config.Config) map[string]any {
+	if kubelet := cfg.K8sKubeletConfig(); kubelet != nil {
+		return kubelet.ExtraConfig()
+	}
+
+	return nil
+}
+
+// readsTalosAPI: workloads may read the Talos API with a role that is not os:admin.
+var readsTalosAPI = inConfig(func(cfg config.Config, _ Machine) Answer {
+	access := cfg.K8sTalosAPIAccessConfig()
+
+	return Answer{Applies: access != nil && slices.ContainsFunc(access.AllowedRoles(), func(role string) bool { return role != "os:admin" })}
+})
+
+// staticPodReferences: a static pod of the config refers to an object of the API.
+var staticPodReferences = inConfig(func(cfg config.Config, _ Machine) Answer {
+	for _, pod := range cfg.K8sStaticPodConfigs() {
+		if field := apiReference(pod.Pod()); field != "" {
+			return yes("static pod %s refers to an object of the Kubernetes API (%s)", pod.Name(), field)
+		}
+	}
+
+	return Answer{}
+})
+
+// apiReference is the first field of a pod that refers to an object of the API: what makes the
+// kubelet refuse a static pod.
+func apiReference(value any) string {
+	fields := []string{
+		"serviceAccountName", "serviceAccount", "secret", "configMap", "secretRef", "configMapRef", "secretKeyRef",
+		"configMapKeyRef", "persistentVolumeClaim", "resourceClaims", "csi",
+	}
+
+	switch v := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+
+		slices.Sort(keys)
+
+		for _, key := range keys {
+			if slices.Contains(fields, key) && v[key] != nil && v[key] != "" {
+				return key
+			}
+
+			// What a pod calls itself, or carries as an annotation, refers to nothing.
+			if key == "metadata" || key == "status" {
+				continue
+			}
+
+			if found := apiReference(v[key]); found != "" {
+				return found
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if found := apiReference(item); found != "" {
+				return found
+			}
+		}
+	}
+
+	return ""
+}
+
+// featureGates is what the components of a machine's config set of the given gates, as "<gate> of
+// <component>". A gate counts when wanted accepts the value it is given.
+func featureGates(cfg config.Config, controlPlane bool, wanted func(value string) bool, gates ...string) []string {
+	args := map[string]map[string][]string{}
+
+	if kubelet := cfg.K8sKubeletConfig(); kubelet != nil {
+		args["kubelet"] = kubelet.ExtraArgs()
+	}
+
+	if controlPlane {
+		if c := cfg.K8sAPIServerConfig(); c != nil {
+			args["kube-apiserver"] = c.ExtraArgs()
+		}
+
+		if c := cfg.K8sControllerManagerConfig(); c != nil {
+			args["kube-controller-manager"] = c.ExtraArgs()
+		}
+
+		if c := cfg.K8sSchedulerConfig(); c != nil {
+			args["kube-scheduler"] = c.ExtraArgs()
+		}
+	}
+
+	var found []string
+
+	for component, flags := range args {
+		for _, value := range flags["feature-gates"] {
+			for pair := range strings.SplitSeq(value, ",") {
+				// A gate may name its component's emulated version: "kube:Gate=true".
+				gate, set, _ := strings.Cut(strings.TrimSpace(pair), "=")
+				gate = gate[strings.LastIndex(gate, ":")+1:]
+
+				if slices.Contains(gates, gate) && wanted(strings.ToLower(set)) {
+					found = append(found, gate+" of "+component)
+				}
+			}
+		}
+	}
+
+	if set, ok := kubeletConfig(cfg)["featureGates"].(map[string]any); ok {
+		for _, gate := range gates {
+			if value, has := set[gate]; has && wanted(fmt.Sprint(value)) {
+				found = append(found, gate+" of kubelet")
+			}
+		}
+	}
+
+	slices.Sort(found)
+
+	return slices.Compact(found)
+}
+
+// setsGate: a component of the machine is started with one of the gates at a value that is wanted.
+func setsGate(wanted func(string) bool, gates ...string) func(Machine) Answer {
+	return inConfig(func(cfg config.Config, m Machine) Answer {
+		if found := featureGates(cfg, m.ControlPlane, wanted, gates...); len(found) > 0 {
+			return yes("it sets the feature gate %s", strings.Join(found, ", "))
+		}
+
+		return Answer{}
+	})
+}
+
+func setOff(value string) bool { return value == "false" }
+func setOn(value string) bool  { return value == "true" }
+func isZero(value any) bool    { return fmt.Sprint(value) == "0" }
+
+// unlimitedEvents: the kubelet's rate of events is set to 0, which means something else now.
+var unlimitedEvents = inConfig(func(cfg config.Config, _ Machine) Answer {
+	value, set := kubeletConfig(cfg)["eventRecordQPS"]
+
+	return Answer{Applies: set && isZero(value)}
+})
+
+// selinuxCategories: workloads get SELinux labels of their own.
+var selinuxCategories = inConfig(func(cfg config.Config, _ Machine) Answer {
+	profile := cfg.SecurityProfileConfig()
+
+	return Answer{Applies: profile != nil && profile.SELinuxCategories()}
+})
+
+// oidc: the API server trusts tokens of an issuer outside the cluster.
+var oidc = onControlPlanes(inConfig(func(cfg config.Config, _ Machine) Answer {
+	if auth := cfg.K8sAuthenticationConfig(); auth != nil {
+		if issuers, ok := auth.Configuration()["jwt"].([]any); ok && len(issuers) > 0 {
+			return Answer{Applies: true}
+		}
+	}
+
+	if c := cfg.K8sAPIServerConfig(); c != nil {
+		for arg := range c.ExtraArgs() {
+			if strings.HasPrefix(arg, "oidc-") {
+				return Answer{Applies: true}
+			}
+		}
+	}
+
+	return Answer{}
+}))
