@@ -43,6 +43,7 @@ func addKnownTypes(scheme *runtime.Scheme) error {
 		&TalosMachine{}, &TalosMachineList{},
 		&TalosMachinePool{}, &TalosMachinePoolList{},
 		&TalosMachineConfig{}, &TalosMachineConfigList{},
+		&TalosProposer{}, &TalosProposerList{},
 	)
 	metav1.AddToGroupVersion(scheme, GroupVersion)
 

@@ -80,6 +80,19 @@ type scenario struct {
 	fires    []fired
 }
 
+// proposing gives the cluster a proposer with these conditions.
+func proposing(conditions ...metav1.Condition) func(f *fixture) {
+	return func(f *fixture) {
+		f.proposer = &talosv1alpha1.TalosProposer{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "my-proposer"},
+			Spec:       talosv1alpha1.TalosProposerSpec{ClusterRef: talosv1alpha1.LocalReference{Name: cluster}},
+			Status: talosv1alpha1.TalosProposerStatus{
+				Conditions: conditions, Next: &talosv1alpha1.NextProposal{Kind: talosv1alpha1.ProposalTalos, To: "v1.15.0"},
+			},
+		}
+	}
+}
+
 func scenarios() []scenario {
 	halted := func(f *fixture) {
 		f.cluster.Status.Operation = &talosv1alpha1.Operation{
@@ -617,6 +630,37 @@ func scenarios() []scenario {
 					"member, or still a learner. The cluster tolerates one control plane fewer than it should.",
 			}},
 		},
+		{
+			name: "a proposer that waits for a time",
+			change: proposing(condition(talosv1alpha1.ConditionReady, metav1.ConditionTrue, talosv1alpha1.ReasonAwaitingStatus),
+				condition(talosv1alpha1.ConditionActionRequired, metav1.ConditionFalse, talosv1alpha1.ReasonNothingToDo)),
+		},
+		{
+			name:   "a proposer that is suspended",
+			change: proposing(condition(talosv1alpha1.ConditionReady, metav1.ConditionFalse, talosv1alpha1.ReasonSuspended)),
+		},
+		{
+			name:   "a proposer that may not write",
+			change: proposing(condition(talosv1alpha1.ConditionReady, metav1.ConditionFalse, talosv1alpha1.ReasonNotWritable)),
+			fires: []fired{{
+				alert: "TalosProposerNotReady", severity: "warning",
+				labels:  []string{"talosproposer", "my-proposer", "reason", "NotWritable"},
+				summary: "No pull requests are opened for my-cluster.",
+				description: "The TalosProposer my-proposer has not been able to work for an hour (NotWritable); its condition " +
+					"Ready says why. The cluster itself is not affected.",
+			}},
+		},
+		{
+			name:   "an upgrade that needs a change by hand",
+			change: proposing(condition(talosv1alpha1.ConditionActionRequired, metav1.ConditionTrue, talosv1alpha1.ReasonPreconditionUnmet)),
+			fires: []fired{{
+				alert: "TalosProposerActionRequired", severity: "warning", labels: []string{"talosproposer", "my-proposer"},
+				summary: "The next upgrade of my-cluster needs a change by hand.",
+				description: "Something has to be changed in the repository of my-cluster before its next upgrade, and the proposer " +
+					"cannot write it. The condition ActionRequired of the TalosProposer my-proposer says what. Nothing is broken, " +
+					"and the upgrade is not proposed until it is done.",
+			}},
+		},
 	}
 }
 
@@ -761,6 +805,9 @@ func (s scenario) scrape(t *testing.T, change func(f *fixture)) []sample {
 	}
 
 	out := scrape(t, New(reader, nil))
+	if f.proposer != nil {
+		out = append(out, scrape(t, NewProposers(reader))...)
+	}
 
 	for i := range out {
 		// The build is the test binary's.

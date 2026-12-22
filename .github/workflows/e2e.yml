@@ -222,6 +222,10 @@ jobs:
             kubectl get nodes -o wide > e2e-diagnostics/nodes.txt 2>&1 || true
             kubectl -n talos-operator-e2e get talosclusters,talosmachinepools,talosmachines -o wide \
               > e2e-diagnostics/resources.txt 2>&1 || true
+            kubectl -n talos-operator-e2e logs -l app.kubernetes.io/name=talos-operator-proposer --prefix --tail=-1 \
+              > e2e-diagnostics/proposer.log 2>&1 || true
+            kubectl -n talos-operator-e2e get talosproposers -o yaml > e2e-diagnostics/proposer.yaml 2>&1 || true
+            kubectl -n flux-system get pods,gitrepositories,kustomizations -o wide > e2e-diagnostics/flux.txt 2>&1 || true
             kubectl -n talos-operator-e2e get events --sort-by=.lastTimestamp > e2e-diagnostics/events.txt 2>&1 || true
           fi
           if [ -s .e2e/talosconfig ] && [ -s .e2e/nodes ]; then

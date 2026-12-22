@@ -153,7 +153,7 @@ Scaffolding follows the `vault-operator` conventions: operator-sdk layout, Makef
 
 ## 5. API (CRDs)
 
-API group: `talos.jarensaa.github.io/v1alpha1` (§12.5). There are four kinds, all namespaced (§12.10):
+API group: `talos.jarensaa.github.io/v1alpha1` (§12.5). There are four kinds, all namespaced (§12.10), and a fifth, `TalosProposer`, only where the proposer is installed (§16.5):
 
 | Kind | Holds | One place for |
 |---|---|---|
@@ -1106,13 +1106,13 @@ It is postponed on purpose (decided 2026-10-10). While no cluster depends on the
 
 ### Proposed: following releases
 
-Designed in §15; proposed (§12.31), and being built. In this order, because every later release needs the first:
+Designed in §15 and §16 (§12.31, §12.32), and built. In this order, because every later release needs the first:
 
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built and tested against fakes; the e2e on three control planes is what is left.** `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
 - **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
 - **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Built.** **Shown when:** every layout of §15.5 is edited in the right place or refused.
-- **M16 The proposer** (§16). Readiness in status, the `TalosProposer`, its Deployment, GitHub. **Shown when:** on QEMU with Flux, a cluster goes from its adoption through a Talos and a Kubernetes upgrade to a raised contract by merging what is proposed and nothing else, and an owner has done a release with it on GitHub.
+- **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. **Shown when:** on QEMU with Flux, the record and the contract are proposed, merged and rolled out (§16.6), and an owner has done a release with it on GitHub.
 
 ### Later, unscheduled
 
@@ -1139,7 +1139,7 @@ What the earlier plan kept under "M9, later" and is no longer planned (§12.26):
 
 1. The real cluster, when its owner decides the API has settled enough to depend on.
 
-R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 and M13 are built, and M12 is not yet shown on three control planes; M14 to M16 are being built; what else is left is under "Later" and under "Owned by no milestone".
+R1 is covered by M1–M3, R3 by M2, R2 by M4–M6, and R4 by M7 and M8. M12 to M16 are built, and what is left to show of each is said there; what else is left is under "Later" and under "Owned by no milestone".
 
 ### Testing strategy
 - **Pure unit tests** for planners (invariant tables), render/diff/patch derivation (golden files from real-shaped multi-doc configs with throwaway secrets), and compatibility ordering.
@@ -1452,7 +1452,7 @@ Decided 2026-10-09:
 
 ## 15. Following Talos and Kubernetes releases
 
-Status: **being built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: §15.2 and §15.3 (M13), §15.4 (M12), §15.8. The rest is the design M14 to M16 (§10) build, and it can change when they do.
+Status: **being built** (2026-12-22, §12.31). §15.1 describes what existed before it. Built: all of it, in M12 to M16 (§10).
 
 Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
 
@@ -1612,7 +1612,7 @@ Decided by the owner on 2026-12-22. The operator supports a release while it is 
 
 ## 16. Proposing changes to a repository Flux applies
 
-Status: **proposed** (2026-12-22, §12.32), nothing of it built. It carries §15 out for a cluster whose resources are in Git and applied by Flux.
+Status: **built** (2026-12-22, §12.32), and not yet used on GitHub itself. It carries §15 out for a cluster whose resources are in Git and applied by Flux.
 
 There the way through a release is a series of changes to files: something to change first, the version, what follows it. The operator knows from the cluster which is next and when it is safe to make. So it opens them as pull requests, one at a time, and a human merges. What is merged reaches the cluster the way everything does, and is rolled out as every change is.
 
@@ -1633,7 +1633,7 @@ For Talos 1.14 to 1.15 with Kubernetes 1.38 to follow, that is: a pull request f
 - **One is open at a time** for a cluster, so there is one thing to read and the next is made from what the last one did. A patch release does not wait behind the others: it takes the place of an open pull request for the next minor, which comes back after it, and is opened beside one of another kind.
 - **Merging is the go-ahead. The operator never merges,** and never pushes to the branch Flux reads. An owner who wants patches merged unattended says so in the repository's own rules, by the label each kind carries.
 - **Closing one without merging is a no.** It is not opened again until it would say something else, such as a newer release.
-- **A branch a human pushed to is theirs.** It is not updated any more, and that is said in it.
+- **A branch a human pushed to is theirs.** It is not updated or closed any more, and its text says so from the start. A line that was uncommented is such a push.
 - **A release that needs a newer operator** is not proposed. That is said in status. Bumping the operator's own chart is the business of whatever bumps the other charts.
 
 **Acknowledgements** (§15.3) are given in the pull request. The one for the version carries each entry that may apply as a line that is commented out, with why it is asked. A human uncomments it, which GitHub lets them do from a suggested change. Until then `validate` fails on the pull request and says which are missing, and if it is merged anyway the operator does not start the upgrade. The operator never writes one uncommented.
@@ -1667,8 +1667,9 @@ The operator holds `os:admin` on every node and the cluster's CA keys, and talks
 
 **What the credential can do** is the largest risk this adds: whoever writes to the branch Flux applies decides what every cluster it feeds runs.
 - A GitHub App installed on the one repository, with write access to contents and pull requests. Not Flux's own credential, which should only read.
-- The branch has to be protected so that the App cannot push to it. The proposer asks GitHub whether the branch is protected and opens nothing when it is not. It cannot see what the protection allows, so the guide has to say what to set.
-- It never touches a path outside the one it is given, nor anything under `.github/`.
+- The branch has to be protected so that the App cannot push to it. The proposer asks GitHub whether the branch is protected, or has a rule that asks for pull requests, and opens nothing when it has neither. It cannot see who may get around that, so the guide says what to set.
+- The credential goes to the API of the host the GitRepository is on, and nowhere else: not to another host the spec names, nor along with a redirect.
+- It changes only the operator's own objects, in files the Kustomization is built from (§16.4), and never anything under `.github/`.
 - It takes no orders from the repository. Whether a pull request is open, merged or closed is all it reads of one; comments and descriptions are not read.
 
 **What a pull request says** may be public, and stays in its history. It names versions, entries, files and what upstream says of each. It never has a node's name or address, a value of a machine config beside the lines it changes, or an error from a node. "Two machines are concerned, see the TalosCluster's status" is how it points there.
@@ -1710,6 +1711,7 @@ spec:
   flux:
     kustomizationRef: {name: my-cluster, namespace: flux-system}  # repository, branch and path come from it
   github:
+    apiURL: https://api.github.com       # the default; its host has to be the repository's
     app: {appID: 1, installationID: 1}   # its key is mounted by the chart
   propose:
     record: true
@@ -1718,11 +1720,11 @@ spec:
     kubernetes: {upTo: Minor, minimumAge: 72h}
   suspend: false
 status:
-  next: {kind: Talos, to: v1.15.0, waitingFor: "talos-1.15/extension-mount-paths"}
-  open: {kind: BeforeUpgrade, entry: talos-1.15/extension-mount-paths, url: …}
+  next: {kind: BeforeUpgrade, to: talos-1.15/ipvs-kube-proxy}    # and waitingFor, while it is not open
+  open: [{kind: BeforeUpgrade, to: talos-1.15/ipvs-kube-proxy, url: …}]
   declined: []
   firstSeen: []
-  conditions: [Ready, RepositoryWritable, RepositoryMatchesCluster]
+  conditions: [Ready, RepositoryWritable, RepositoryMatchesCluster, ActionRequired]
 ```
 
 - **A kind of its own**, because a TalosCluster says what a cluster is, and this says how changes to that reach a human. It also keeps the proposer from ever writing to the TalosCluster, whose status holds the lock (§8.1).
@@ -1735,4 +1737,5 @@ status:
 - **The editing**, as tables: the layouts of §15.5, a base shared by two clusters, a substitution, comments and quotes. For each, the file that changes or the refusal.
 - **The order**, as a pure planner like every other (`internal/plan`): from status, the open pull requests and the releases, the one thing to do. Checked over every combination: never two for a version, never one while an operation is in flight or halted, never one that was declined.
 - **What it says**: no pull request, commit or log has a node's name, an address or a value from a Secret.
-- **On QEMU**, with Flux in the cluster and a stand-in for the Git host that implements the interface: from the record, through a Talos and a Kubernetes upgrade, to a raised contract, with the test merging. Against GitHub itself it is shown on a real repository by its owner: a job on pull requests may hold no credential.
+- **The whole way**, against a stand-in that serves the part of GitHub's API that is used from a real Git repository (`internal/githost/githosttest`): record, patch, repair, Talos, Kubernetes, contract, with the test merging.
+- **On QEMU**, with Flux in the cluster and the same stand-in: the record, which changes nothing, and the contract, which is rolled out. The versions are not raised that way there, because what is newest is upstream's to say and changes under the suite. Against GitHub itself it is shown on a real repository by its owner: a job on pull requests may hold no credential.

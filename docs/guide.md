@@ -480,6 +480,77 @@ If you want this done for you as pull requests, one at a time and only when the 
 
 Use the image of the operator release the cluster runs: which versions go together is what that release was built with.
 
+## Pull requests from the cluster
+
+If Flux applies your TalosCluster from a repository on GitHub, the cluster can propose the changes to it. A second pod, the proposer, opens a pull request for the next thing to change, one at a time and only when the cluster is ready for it. You merge, Flux applies, and the operator rolls it out as always. It is off unless you switch it on, and use one of the two: this, or `bump` or Renovate for the same versions.
+
+| Pull request | When | Label |
+|---|---|---|
+| Record the versions the cluster was adopted with | Once, if your files leave out what adoption filled in. It changes nothing in the cluster, and nothing else is proposed before it. | `talos-operator/record` |
+| Upgrade Talos or Kubernetes, to a patch release | A release is out for 72 hours, and the cluster is healthy and at rest | `talos-operator/patch` |
+| Prepare for the next release | The next minor needs something changed first | `talos-operator/migration` |
+| Upgrade Talos or Kubernetes, to the next minor | Nothing has to be changed first any more | `talos-operator/minor` |
+| Raise the version contract after the upgrade | Every node runs the new Talos, and `rollout.migrationDelay` is over | `talos-operator/migration` |
+
+- **Merging is the go-ahead.** The proposer never merges. To have patch releases merged by themselves, let a rule of your repository go by the label.
+- **Closing is a no.** That version is not proposed again, the next one is. Reopen the pull request if you change your mind.
+- **Pushing to its branch makes it yours.** It is not changed or closed any more.
+- **What you have to look at** before a minor ([What the next release asks for](#what-the-next-release-asks-for)) is in the pull request and in the file, as commented lines under `versions`. Uncomment them once you have looked. If you merge without, the operator does not start the upgrade.
+- **What it cannot write** it does not guess. The TalosProposer's condition `ActionRequired` says what to change, and an alert does.
+
+A release candidate is only proposed to a cluster with `versions.channel: Candidate`.
+
+### Setting it up
+
+1. **Protect the branch Flux reads.** Require a pull request before merging, for everybody, and do not put the App on the list of those who may bypass that. Whoever can write to this branch decides what your cluster runs. The proposer opens nothing while the branch is not protected, but it cannot see who may bypass the protection.
+2. **Register a GitHub App** under your account or organization, without a webhook, with the repository permissions *Contents: read and write* and *Pull requests: read and write*, and install it on this one repository. Do not reuse Flux's credential, which should only read. Note the App's ID, and the installation's ID from the address of its settings page.
+3. **Generate a private key** for the App and put it into a Secret in the operator's namespace, encrypted if it goes through the repository, under the key `private-key.pem`.
+4. **Switch the proposer on** in the chart's values, and name the two Flux objects it may read:
+
+   ```yaml
+   flux:
+     enabled: true
+     kustomization: {name: my-cluster, namespace: flux-system}
+     gitRepository: {name: flux-system, namespace: flux-system}
+     github:
+       keySecret: {name: talos-proposer-github}
+   ```
+
+5. **Create a TalosProposer** next to the TalosCluster:
+
+   ```yaml
+   apiVersion: talos.jarensaa.github.io/v1alpha1
+   kind: TalosProposer
+   metadata:
+     name: my-cluster
+     namespace: talos-operator
+   spec:
+     clusterRef: {name: my-cluster}
+     flux:
+       kustomizationRef: {name: my-cluster, namespace: flux-system}
+     github:
+       app: {appID: 1, installationID: 1}
+     propose:
+       talos: {upTo: Minor, minimumAge: 72h}       # None, Patch or Minor
+       kubernetes: {upTo: Minor, minimumAge: 72h}
+   ```
+
+   The kind arrives with the chart, so Flux has to apply this after it (`dependsOn`).
+
+For a GitHub Enterprise Server set `spec.github.apiURL` to `https://<host>/api/v3`, and `flux.github.keySecret.caKey` in the values if it has a certificate authority of its own.
+
+### What it says, and what it does not touch
+
+```bash
+kubectl -n talos-operator get talosproposers
+```
+
+`status.next` is the change that comes next and what it waits for. `Ready` is true while it waits, and false when it cannot work. `RepositoryWritable` is about the App and the branch. `RepositoryMatchesCluster` is false until Flux has applied the newest commit and the cluster has what it says; nothing is proposed before that.
+
+It finds the place to write a version in the way `bump --flux-kustomization` does, by building what Flux builds before and after, and it refuses in the same cases. A pull request names versions, files and what the release asks for, and never a node or an address: it may be public. The proposer has no access to Talos or to any Secret of the cluster but the App's key, and cannot change an object in the cluster. It asks GitHub, and the services under [What the operator asks, and whom](#what-the-operator-asks-and-whom), whether `versionSources.enabled` is set or not. If it is down, nothing is proposed, and nothing else changes.
+
+`spec.suspend: true` stops it.
+
 ## Raising the version contract
 
 `configGeneration.versionContract` is the Talos minor whose config format your nodes' configs are written in. Upgrading Talos does not change it, and Talos keeps reading older formats for a while, so there is no hurry. Raise it once every node runs the new minor and has done so for some days: a node cannot go back to its previous Talos with a config that one does not know. The operator does not roll it out before a day has passed (`MigrationDelayed`); `rollout.migrationDelay` changes that.
@@ -739,6 +810,8 @@ The metrics endpoint is HTTPS and asks the Kubernetes API whether the scraper ma
 | `TalosNodeClockNotSynced` | warning | A node's clock has not been synchronised for 10 minutes. |
 | `TalosBondMemberDown` | warning | A link that is a member of a bond has been down for 5 minutes. |
 | `TalosVolumeNotReady` | warning | One of Talos's volumes on a node, such as `STATE` or `EPHEMERAL`, has not been ready for 15 minutes. |
+| `TalosProposerActionRequired` | warning | The next upgrade needs a change to your repository that the proposer cannot write ([Pull requests from the cluster](#pull-requests-from-the-cluster)). |
+| `TalosProposerNotReady` | warning | The proposer has not been able to work for an hour. |
 | `TalosOperationInProgress` | none | An operation is changing the cluster's nodes. Tells nobody anything: it is there to mute other alerts ([Muting alerts while an operation runs](#muting-alerts-while-an-operation-runs)). |
 | `TalosMachineInOperation` | none | A machine is in its turn of an operation. The same, for the alerts about one node. |
 

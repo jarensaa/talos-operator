@@ -13,6 +13,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
+
 package manifests
 
 import (
@@ -308,7 +309,7 @@ func insert(doc []byte, path []string, value any) ([]byte, int, error) {
 		node, parent = next.value, next
 	}
 
-	if at == len(path) || parent == nil {
+	if at == len(path) {
 		return nil, 0, errNotHere
 	}
 
@@ -332,6 +333,8 @@ func insert(doc []byte, path []string, value any) ([]byte, int, error) {
 		line := text.end(last.Line, indent)
 
 		return text.insert(line, more...).join(), line + 1, nil
+	case parent == nil:
+		return nil, 0, errNotHere
 	default:
 		return fill(text, parent, node, value)
 	}

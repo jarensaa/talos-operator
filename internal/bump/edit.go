@@ -41,6 +41,10 @@ import (
 type Writer struct {
 	Source catalog.Source
 	Now    func() time.Time
+	// Applied returns what a cluster has once objects are applied to it, for the check to look at:
+	// with the fields and the objects that are in no file, because adoption filled them in. Nil
+	// means that there is nothing else.
+	Applied func(objects []manifests.Object) ([]manifests.Object, error)
 
 	// root is the directory the names of the files are from.
 	root string
@@ -214,7 +218,18 @@ func (w *Writer) write(ctx context.Context, repo *manifests.Repository,
 
 // check runs the validate check on what a repository builds to, against what it was before.
 func (w *Writer) check(ctx context.Context, repo, before *manifests.Repository) ([]validate.Finding, error) {
-	built, err := manifests.YAML(repo.Objects)
+	documents := func(objects []manifests.Object) ([]manifests.Document, error) {
+		if w.Applied != nil {
+			var err error
+			if objects, err = w.Applied(objects); err != nil {
+				return nil, err
+			}
+		}
+
+		return manifests.YAML(objects)
+	}
+
+	built, err := documents(repo.Objects)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +237,7 @@ func (w *Writer) check(ctx context.Context, repo, before *manifests.Repository) 
 	opts := validate.Options{Built: built, Source: w.Source, Now: w.Now}
 
 	if before != nil {
-		if opts.BaseBuilt, err = manifests.YAML(before.Objects); err != nil {
+		if opts.BaseBuilt, err = documents(before.Objects); err != nil {
 			return nil, err
 		}
 	}

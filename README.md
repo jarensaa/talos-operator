@@ -263,7 +263,7 @@ docker run --rm -v "$PWD:/work:ro" -w /work ghcr.io/jarensaa/talos-operator:v0.9
   validate --base ../main/clusters/my-cluster clusters/my-cluster
 ```
 
-It fails when the Talos and Kubernetes versions do not go together, when the installer or a Kubernetes image does not exist, when the step from `--base` is a downgrade, when a machine's config does not render, or when a maintenance window or a gate cannot be understood. [`docs/examples`](docs/examples) has a GitHub Actions workflow that runs it on pull requests, and a Renovate configuration that proposes version bumps. With both, a new release becomes a pull request, the check decides whether it can work, and the operator rolls out what is merged inside your windows.
+It fails when the Talos and Kubernetes versions do not go together, when the installer or a Kubernetes image does not exist, when the step from `--base` is a downgrade, when a machine's config does not render, or when a maintenance window or a gate cannot be understood. [`docs/examples`](docs/examples) has a GitHub Actions workflow that runs it on pull requests, and a Renovate configuration that proposes version bumps. Where Flux applies the repository, the cluster can open those pull requests itself, along with the changes a release asks for ([Pull requests from the cluster](docs/guide.md#pull-requests-from-the-cluster)). With both, a new release becomes a pull request, the check decides whether it can work, and the operator rolls out what is merged inside your windows.
 
 Without a bot, the same image bumps the versions itself. Run on a schedule, it writes the next Talos or Kubernetes release into the TalosCluster it finds, one step for every run, and prints what it wrote for your script to commit:
 

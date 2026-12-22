@@ -13,6 +13,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 */
+
 // Package manifests is the files a cluster is applied from: what they build to, and where in them
 // something is written (docs/scope.md §16.4). It is what the bump and migrate commands and the
 // proposer change files with.
@@ -54,9 +55,9 @@ type Tree map[string][]byte
 // The most a tree may hold. A repository of manifests is far below it, and what is above it is
 // not read into memory.
 const (
-	maxFiles = 20000
+	MaxFiles = 20000
 	MaxFile  = 4 << 20
-	maxTree  = 128 << 20
+	MaxTree  = 128 << 20
 )
 
 // ReadTree reads every file under a directory. Links are left out, as is what Git keeps for
@@ -92,7 +93,7 @@ func ReadTree(dir string) (Tree, error) {
 			return nil
 		}
 
-		if size += info.Size(); size > maxTree || len(out) >= maxFiles {
+		if size += info.Size(); size > MaxTree || len(out) >= MaxFiles {
 			return fmt.Errorf("%s holds more than a repository of manifests does", dir)
 		}
 

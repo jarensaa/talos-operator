@@ -5,11 +5,14 @@ upgrades (docs/scope.md §12.15). They are cluster-scoped and their names are fi
 */ -}}
 {{- if .Values.crds.enabled }}
 {{- range $path, $_ := .Files.Glob "files/crds/*.yaml" }}
+{{- /* The kind of the proposer comes with the proposer. */}}
+{{- if or $.Values.flux.enabled (not (hasSuffix "_talosproposers.yaml" $path)) }}
 {{- $crd := $.Files.Get $path | fromYaml }}
 {{- if $.Values.crds.keep }}
 {{- $_ := set $crd.metadata.annotations "helm.sh/resource-policy" "keep" }}
 {{- end }}
 ---
 {{ toYaml $crd }}
+{{- end }}
 {{- end }}
 {{- end }}

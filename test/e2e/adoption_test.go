@@ -52,6 +52,7 @@ import (
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/adopt/bundle"
 	"github.com/jarensaa/talos-operator/internal/catalog"
+	"github.com/jarensaa/talos-operator/internal/githost/githosttest"
 	"github.com/jarensaa/talos-operator/internal/plan"
 	"github.com/jarensaa/talos-operator/internal/talos"
 	"github.com/jarensaa/talos-operator/internal/validate"
@@ -2377,6 +2378,110 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			Expect(rejectedRPCs(ctx)).To(BeZero())
 		}, NodeTimeout(90*time.Minute))
 	})
+
+	// Last, because it leaves the cluster with the contract of the newer Talos: what follows the
+	// upgrade is proposed as a pull request, merged, and applied by Flux (docs/scope.md §16.6).
+	It("opens pull requests for what the cluster needs in its files, and Flux brings them back", func(ctx context.Context) {
+		refresh(ctx, Default)
+
+		runs := minorOf(tc.Status.Versions.Talos)
+		if runs == tc.Spec.ConfigGeneration.VersionContract {
+			Skip("the cluster was not upgraded to a newer Talos minor, so nothing follows")
+		}
+
+		By("putting the cluster's file into a repository, as somebody writes it who leaves the rest to adoption")
+		const file = "clusters/e2e/cluster.yaml"
+
+		host := newGitHost(ctx, map[string]string{file: "# The e2e cluster.\napiVersion: talos.jarensaa.github.io/v1alpha1\n" +
+			"kind: TalosCluster\nmetadata:\n  name: " + tc.Name + "\n  namespace: " + tc.Namespace + "\nspec: {}\n"})
+		host.deploy(ctx)
+
+		proposer := &talosv1alpha1.TalosProposer{
+			ObjectMeta: metav1.ObjectMeta{Name: tc.Name, Namespace: testNamespace},
+			Spec: talosv1alpha1.TalosProposerSpec{
+				ClusterRef: talosv1alpha1.LocalReference{Name: tc.Name},
+				Flux:       talosv1alpha1.ProposerFlux{KustomizationRef: talosv1alpha1.NamespacedReference{Name: fluxName, Namespace: fluxNamespace}},
+				GitHub: talosv1alpha1.ProposerGitHub{
+					APIURL: host.url + "/api",
+					App:    talosv1alpha1.GitHubApp{AppID: githosttest.AppID, InstallationID: githosttest.InstallationID},
+				},
+				// Which release is the newest is upstream's to say, and changes under the suite.
+				Propose: talosv1alpha1.Propose{
+					Talos:      talosv1alpha1.ProposeVersions{UpTo: talosv1alpha1.ProposeNone},
+					Kubernetes: talosv1alpha1.ProposeVersions{UpTo: talosv1alpha1.ProposeNone},
+				},
+			},
+		}
+		Expect(k8sClient.Create(ctx, proposer)).To(Succeed())
+		DeferCleanup(func(ctx context.Context) {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, proposer))).To(Succeed())
+		})
+
+		// opened waits for the one pull request that is open.
+		opened := func(kind talosv1alpha1.ProposalKind) githosttest.Pull {
+			GinkgoHelper()
+
+			var open []githosttest.Pull
+
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proposer), proposer)).To(Succeed())
+				g.Expect(proposer.Status.Open).To(HaveLen(1), "status: %+v", proposer.Status)
+				g.Expect(proposer.Status.Open[0].Kind).To(Equal(kind))
+
+				open = host.OpenPulls()
+				g.Expect(open).To(HaveLen(1))
+			}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+			changed, err := host.Changed(open[0].Branch)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(changed).To(Equal([]string{file}))
+
+			return open[0]
+		}
+
+		By("merging the record of what adoption filled in, which changes nothing")
+		spec, previous := tc.Spec.DeepCopy(), lastEnded(ctx)
+		record := opened(talosv1alpha1.ProposalRecord)
+		Expect(host.Merge(record.Number)).To(Succeed())
+
+		Eventually(func(g Gomega) {
+			g.Expect(host.applied(ctx)).To(Succeed())
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proposer), proposer)).To(Succeed())
+			g.Expect(proposer.Status.Next).NotTo(BeNil(), "status: %+v", proposer.Status)
+			g.Expect(proposer.Status.Next.Kind).To(Equal(talosv1alpha1.ProposalAfterUpgrade))
+		}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		refresh(ctx, Default)
+		Expect(tc.Spec).To(Equal(*spec))
+
+		By("merging the raised contract, which is rolled out like any change")
+		contract := opened(talosv1alpha1.ProposalAfterUpgrade)
+		Expect(host.Merge(contract.Number)).To(Succeed())
+		expectSucceeded(endedSince(ctx, previous, "rollout of the merged contract", time.Duration(len(nodes))*10*time.Minute))
+		inSync(ctx, 2*time.Minute)
+		Expect(tc.Spec.ConfigGeneration.VersionContract).To(Equal(runs))
+
+		By("finding nothing more to propose")
+		Eventually(func(g Gomega) {
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(proposer), proposer)).To(Succeed())
+			g.Expect(proposer.Status.Next).To(BeNil(), "status: %+v", proposer.Status)
+			g.Expect(proposer.Status.Open).To(BeEmpty())
+		}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+
+		messages, err := host.Messages()
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, pull := range host.Pulls() {
+			messages += pull.Title + pull.Body
+		}
+
+		for _, tm := range machines {
+			Expect(messages).NotTo(ContainSubstring(tm.Name))
+			Expect(messages).NotTo(ContainSubstring(tm.Spec.Address))
+		}
+
+		Expect(rejectedRPCs(ctx)).To(BeZero())
+	}, NodeTimeout(90*time.Minute))
 })
 
 // diffOf returns a machine's last reported config diff, for failure messages.
