@@ -1,0 +1,97 @@
+name: Release watch
+
+# Looks once a week for what a new Talos or Kubernetes asks of the operator (docs/scope.md §15.6):
+# release notes nobody has reviewed, libraries it does not build with, and a scheduled e2e run that
+# failed. It says so in one issue, which it keeps up to date and closes when there is nothing left.
+#
+# It never runs for a pull request, so the job that writes the issue is the only one with a token
+# that may, and that job runs none of the code the first one downloads.
+
+on:
+  schedule:
+    # Monday, after the scheduled e2e run has ended.
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-watch
+
+jobs:
+  look:
+    name: Look upstream
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-go
+
+      - name: Compare the release notes with what was reviewed
+        run: python3 hack/notes/notes.py check > "$RUNNER_TEMP/notes.md"
+
+      - name: Build with the newest libraries
+        run: hack/notes/libraries.sh > "$RUNNER_TEMP/libraries.md"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: found
+          path: |
+            ${{ runner.temp }}/notes.md
+            ${{ runner.temp }}/libraries.md
+          retention-days: 7
+
+  report:
+    name: Report in an issue
+    needs: look
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v7
+        if: needs.look.result == 'success'
+        with:
+          name: found
+          path: found
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOOKED: ${{ needs.look.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: What new Talos and Kubernetes releases ask for
+        run: |
+          mkdir -p found
+          touch found/notes.md found/libraries.md
+
+          if [ "$LOOKED" != success ]; then
+            printf '### This check\n\nIt [did not finish](%s), so what follows may not be all.\n\n' "$RUN" > found/watch.md
+          fi
+
+          # The newest scheduled e2e run that ended.
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?event=schedule&status=completed&per_page=1" \
+            --jq '.workflow_runs[] | select(.conclusion != "success")
+              | "### The weekly e2e run\n\n[It ended with \(.conclusion)](\(.html_url)) on \(.created_at[:10]).\n"' > found/e2e.md
+
+          cat found/*.md > body.md
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=release-watch&per_page=1" --jq '.[0].number // empty')
+
+          if [ ! -s body.md ]; then
+            if [ -n "$number" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed > /dev/null
+            fi
+            exit 0
+          fi
+
+          printf '\n---\nWritten by [release watch](%s) and kept up to date by it. How a release is reviewed: docs/scope.md §15.6.\n' "$RUN" >> body.md
+
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -F body=@body.md > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -F body=@body.md -f 'labels[]=release-watch' > /dev/null
+          fi

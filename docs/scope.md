@@ -1110,7 +1110,7 @@ Designed in §15; proposed (§12.31), and being built. In this order, because ev
 
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built and tested against fakes; the e2e on three control planes is what is left.** `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
-- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. The changes to a repository are made by hand. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
+- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`. **Shown when:** the e2e goes from 1.14 to 1.15 and on to its contract, and an owner has done the same on a real cluster.
 - **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top; until then `bump` still gets the layouts of §15.5 wrong. **Shown when:** every layout of §15.5 is edited in the right place or refused.
 - **M16 The proposer** (§16). Readiness in status, the `TalosProposer`, its Deployment, GitHub. **Shown when:** on QEMU with Flux, a cluster goes from its adoption through a Talos and a Kubernetes upgrade to a raised contract by merging what is proposed and nothing else, and an owner has done a release with it on GitHub.
 
@@ -1558,15 +1558,17 @@ For an owner who runs these commands, a minor is then: the operator's release th
 
 | When | What | By |
 |---|---|---|
-| Upstream's first beta | A scheduled job builds and tests against the pre-release libraries and opens a draft pull request: the record with every section of the notes `Unreviewed`, and what broke | the job |
+| Upstream's first beta | A scheduled job (`.github/workflows/release-watch.yml`) compares the notes with what was reviewed, builds and tests against the pre-release libraries, and keeps one issue: the sections to review, and what broke | the job |
 | Until the release candidate | Verdicts proposed with the upstream passage each rests on; the code that `Handled`, `Check` and `Migrate` entries need | Claude or a contributor |
 | Release candidate | The `Acknowledge` and `Migrate` entries decided. e2e on three control planes: from the previous minor, through the upgrade, to the new contract | the owner; the e2e |
-| Upstream's release | The notes compared with the ones reviewed: a section that is new or changed is `Unreviewed` again | the job |
+| Upstream's release | The notes compared with the ones reviewed: a section that is new or changed is in the issue again | the job |
 | After it | The way through on a real cluster, then the operator's release | the owner |
 
 - **Kubernetes comes second.** A Talos minor is supported first, with the Kubernetes it shares with the one before. The new Kubernetes minor is supported when go-kubernetes's list for it is final.
 - **Two Talos minors are supported.** Dropping the older one is a breaking change of the operator, and is refused while a migration to the newer one's contract does not exist.
-- **The scheduled e2e has to be seen to work.** Its run on three control planes failed for three weeks in December 2026 before any test started, on a directory the workflow expected, and nobody was told. A failure of a scheduled run opens an issue.
+- **The scheduled e2e has to be seen to work.** Its run on three control planes failed for three weeks in December 2026 before any test started, on a directory the workflow expected, and nobody was told. The same job puts a scheduled run that failed into its issue.
+- **An issue and not a pull request**, which the first design had. A pull request would need a job that writes to the repository and runs upstream's newest code. The issue is written by a job that runs none of it.
+- **The e2e goes to the newest minor**, release candidates included while there is nothing else: every pull request boots the minor before, is held for the acknowledgements, upgrades, waits for the way back to end, and goes to the new contract and back. The weekly run does it on three control planes, with the newest Kubernetes minor.
 
 ### 15.7 Worked example: Talos 1.15
 

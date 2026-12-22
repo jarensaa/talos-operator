@@ -168,6 +168,52 @@ func legacyForm(sources []talosv1alpha1.ConfigSource) []talosv1alpha1.ConfigSour
 	return out
 }
 
+// minorOf is the minor of a version, such as v1.15.
+func minorOf(v string) string {
+	parsed := version.MustParseSemantic(v)
+
+	return fmt.Sprintf("v%d.%d", parsed.Major(), parsed.Minor())
+}
+
+// toAcknowledge is what the cluster's spec has to list so that nothing its status asks a human
+// about holds an upgrade: this suite's author looked.
+func toAcknowledge(tc *talosv1alpha1.TalosCluster) []string {
+	out := slices.Clone(tc.Spec.Versions.Acknowledged)
+
+	if tc.Status.Readiness == nil {
+		return out
+	}
+
+	for _, next := range []*talosv1alpha1.ReleaseReadiness{tc.Status.Readiness.Talos, tc.Status.Readiness.Kubernetes} {
+		if next == nil {
+			continue
+		}
+
+		for _, item := range next.Acknowledge {
+			if !slices.Contains(out, item.ID) {
+				out = append(out, item.ID)
+			}
+		}
+	}
+
+	return out
+}
+
+// churn writes some megabytes into etcd and deletes them again: once the API server compacts the
+// revisions, that part of the database file is free.
+func churn(ctx context.Context) {
+	GinkgoHelper()
+
+	for i := range 24 {
+		cm := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("churn-%d", i), Namespace: testNamespace},
+			Data:       map[string]string{"filler": strings.Repeat("x", 900<<10)},
+		}
+		Expect(k8sClient.Create(ctx, cm)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, cm)).To(Succeed())
+	}
+}
+
 func labelDocument(value string) string {
 	return "apiVersion: v1alpha1\nkind: KubeNodeConfig\nlabels:\n  " + rolloutLabel + ": " + value + "\n"
 }
@@ -672,8 +718,11 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			g.Expect(tc.Status.Versions.Available.Kubernetes).NotTo(BeEmpty())
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
-		// The newest release of the minor the cluster runs is at least the one it is upgraded to.
-		if target := os.Getenv("E2E_UPGRADE_TO"); target != "" {
+		// A cluster that did not ask for release candidates is not told of any.
+		Expect(tc.Status.Versions.Available.Talos).NotTo(ContainElement(ContainSubstring("-")))
+
+		// The newest release that exists is at least the one it is upgraded to.
+		if target := os.Getenv("E2E_UPGRADE_TO"); target != "" && !strings.Contains(target, "-") {
 			newest := tc.Status.Versions.Available.Talos[0]
 			listed := version.MustParseSemantic(newest).AtLeast(version.MustParseSemantic(target))
 			Expect(listed).To(BeTrue(), "%s is listed, %s exists", newest, target)
@@ -828,10 +877,56 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			g.Expect(workload.Status.AvailableReplicas).To(BeEquivalentTo(len(nodes)))
 		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
+		if strings.Contains(target, "-") {
+			By("checking that a release candidate is for clusters that ask for them")
+			Eventually(func(g Gomega) {
+				refresh(ctx, g)
+
+				candidate := tc.DeepCopy()
+				candidate.Spec.Versions.Talos = target
+				g.Expect(k8sClient.Update(ctx, candidate, client.DryRunAll)).To(MatchError(ContainSubstring("Candidate")))
+			}).WithContext(ctx).WithTimeout(30 * time.Second).Should(Succeed())
+
+			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Versions.Channel = talosv1alpha1.ChannelCandidate })
+		}
+
+		// What the release asks of a cluster is said before anybody asks for the release, and holds
+		// the upgrade until somebody looked (docs/scope.md §15.3).
+		if minorOf(target) != minorOf(os.Getenv("E2E_TALOS_VERSION")) {
+			Eventually(func(g Gomega) {
+				refresh(ctx, g)
+				g.Expect(tc.Status.Readiness).NotTo(BeNil())
+				g.Expect(tc.Status.Readiness.Talos).NotTo(BeNil())
+				g.Expect(tc.Status.Readiness.Talos.Minor).To(Equal(minorOf(target)))
+			}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+
+			next := tc.Status.Readiness.Talos
+			Expect(next.Findings).To(BeEmpty(), "nothing in the harness cluster's config stands in the way")
+			Expect(next.Unread).To(BeEmpty())
+			Expect(next.Acknowledge).NotTo(BeEmpty())
+			Expect(next.State).To(Equal(talosv1alpha1.ReadinessAcknowledge))
+
+			By("asking for it without having looked")
+			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) {
+				tc.Spec.Versions.Talos = target
+				tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled
+			})
+			Eventually(func(g Gomega) {
+				refresh(ctx, g)
+
+				upToDate := meta.FindStatusCondition(tc.Status.Conditions, talosv1alpha1.ConditionTalosUpToDate)
+				g.Expect(upToDate).NotTo(BeNil())
+				g.Expect(upToDate.Reason).To(Equal(talosv1alpha1.ReasonAcknowledgementRequired), upToDate.Message)
+			}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+			Expect(tc.Status.Operation).To(BeNil())
+			Expect(snapshot(ctx, harness, nodes)).To(Equal(before))
+		}
+
 		By("asking for the next Talos release, outside the cluster's maintenance window")
 		opens := time.Now().UTC().Add(12 * time.Hour)
 		updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) {
 			tc.Spec.Versions.Talos = target
+			tc.Spec.Versions.Acknowledged = toAcknowledge(tc)
 			tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled
 			tc.Spec.Rollout.MaintenanceWindows = []talosv1alpha1.MaintenanceWindow{{
 				Schedule: fmt.Sprintf("%d %d * * *", opens.Minute(), opens.Hour()), Duration: metav1.Duration{Duration: time.Hour},
@@ -915,6 +1010,18 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 
 		for _, n := range kubeNodes.Items {
 			Expect(n.Spec.Unschedulable).To(BeFalse(), "%s was uncordoned", n.Name)
+		}
+
+		// The contract stays what it was, and is what is left to do once the way back is given up.
+		if minorOf(target) != minorOf(os.Getenv("E2E_TALOS_VERSION")) {
+			Eventually(func(g Gomega) {
+				refresh(ctx, g)
+
+				pending := meta.FindStatusCondition(tc.Status.Conditions, talosv1alpha1.ConditionMigrationsPending)
+				g.Expect(pending).NotTo(BeNil())
+				g.Expect(pending.Reason).To(Equal(talosv1alpha1.ReasonMigrationDelayed), pending.Message)
+				g.Expect(tc.Status.Readiness.TalosMinor).To(Equal(minorOf(target)))
+			}).WithContext(ctx).WithTimeout(time.Duration(len(nodes)) * 6 * time.Minute).Should(Succeed())
 		}
 
 		By("waiting for the config to follow: it names the installer each node now runs")
@@ -1468,6 +1575,16 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		Expect(tc.Spec.Versions.Kubernetes).To(Equal(from), "adoption read the version the cluster runs")
 		Expect(kubeletVersions(ctx, Default)).To(HaveEach("v" + from))
 
+		// What the minor asks for. It is in status once Talos runs that minor, which it does by now.
+		Eventually(func(g Gomega) {
+			refresh(ctx, g)
+			g.Expect(tc.Status.Readiness).NotTo(BeNil())
+			g.Expect(tc.Status.Readiness.Kubernetes).NotTo(BeNil())
+			g.Expect("v" + tc.Status.Readiness.Kubernetes.Minor).To(Equal(minorOf("v" + target)))
+			g.Expect(tc.Status.Readiness.Kubernetes.Findings).To(BeEmpty())
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+		updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Versions.Acknowledged = toAcknowledge(tc) })
+
 		// What 1.37 removes, by go-kubernetes's list. Other versions remove other things.
 		strands := strings.HasPrefix(from, "1.36.") && strings.HasPrefix(target, "1.37.")
 
@@ -1664,6 +1781,10 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 	// identity to the older form, and then raises the contract again. What it ends with has to be
 	// what it began with, and the identity the same at every point.
 	It("raises the version contract without changing the cluster's identity", func(ctx context.Context) {
+		// For the spec after this one: etcd is only defragmented while a part of its file is free, and
+		// the API server gives up old revisions some five to ten minutes after they were replaced.
+		churn(ctx)
+
 		before := snapshot(ctx, harness, nodes)
 		newest, older := tc.Spec.ConfigGeneration.VersionContract, "v1.13"
 		Expect(newest).To(Equal("v1.14"), "the forms this spec writes are those of 1.13 and 1.14")
@@ -1715,8 +1836,9 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			poolLayers[role] = poolConfig(ctx, role)
 		}
 
-		// move changes the contract and the layers, and approves what the change brings along. The
-		// cluster is paused while they are written: a rollout of half of them must not start.
+		// move changes the contract and the layers, and approves what the change brings along, if that
+		// is anything. The cluster is paused while they are written: a rollout of half of them must
+		// not start.
 		move := func(to string, cluster []talosv1alpha1.ConfigSource, pool func([]talosv1alpha1.ConfigSource) []talosv1alpha1.ConfigSource,
 			brings string,
 		) {
@@ -1736,23 +1858,25 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			})
 			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Paused = false })
 
-			Eventually(func(g Gomega) {
-				refresh(ctx, g)
+			if brings != "" {
+				Eventually(func(g Gomega) {
+					refresh(ctx, g)
 
-				if blocked := meta.FindStatusCondition(tc.Status.Conditions, talosv1alpha1.ConditionRolloutBlocked); blocked != nil {
-					g.Expect(blocked.Reason).To(Equal(talosv1alpha1.ReasonAwaitingApproval), blocked.Message)
-				}
+					if blocked := meta.FindStatusCondition(tc.Status.Conditions, talosv1alpha1.ConditionRolloutBlocked); blocked != nil {
+						g.Expect(blocked.Reason).To(Equal(talosv1alpha1.ReasonAwaitingApproval), blocked.Message)
+					}
 
-				g.Expect(tc.Status.Approval).NotTo(BeNil(), "nothing awaits approval")
-				g.Expect(tc.Status.Approval.Machines).To(HaveLen(len(nodes)))
-				g.Expect(tc.Status.Approval.Machines).To(ContainElement(ContainSubstring(brings)))
-			}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+					g.Expect(tc.Status.Approval).NotTo(BeNil(), "nothing awaits approval")
+					g.Expect(tc.Status.Approval.Machines).To(HaveLen(len(nodes)))
+					g.Expect(tc.Status.Approval.Machines).To(ContainElement(ContainSubstring(brings)))
+				}).WithContext(ctx).WithTimeout(3 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
-			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) {
-				if tc.Status.Approval != nil {
-					metav1.SetMetaDataAnnotation(&tc.ObjectMeta, talosv1alpha1.AnnotationApproveDiff, tc.Status.Approval.Hash)
-				}
-			})
+				updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) {
+					if tc.Status.Approval != nil {
+						metav1.SetMetaDataAnnotation(&tc.ObjectMeta, talosv1alpha1.AnnotationApproveDiff, tc.Status.Approval.Hash)
+					}
+				})
+			}
 
 			record := endedSince(ctx, previous, "rollout of contract "+to, time.Duration(len(nodes))*10*time.Minute)
 			Expect(record.Type).To(Equal(talosv1alpha1.OperationConfigRollout))
@@ -1768,6 +1892,41 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			Expect(stored.Items).NotTo(BeEmpty())
 		}
 
+		// Forward first, as an owner does it after an upgrade: to the contract of the Talos the nodes
+		// run now. The harness cluster's other specs use the one it was adopted with, which is what
+		// a machine that boots the older Talos can read.
+		if runs := minorOf(tc.Status.Versions.Talos); runs != newest {
+			By("raising the contract to " + runs + " while the nodes could still go back, which waits")
+			previous := lastEnded(ctx)
+
+			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.ConfigGeneration.VersionContract = runs })
+			Eventually(func(g Gomega) {
+				refresh(ctx, g)
+
+				blocked := meta.FindStatusCondition(tc.Status.Conditions, talosv1alpha1.ConditionRolloutBlocked)
+				g.Expect(blocked).NotTo(BeNil())
+				g.Expect(blocked.Reason).To(Equal(talosv1alpha1.ReasonMigrationDelayed), blocked.Message)
+			}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
+			Expect(hashes()).To(Equal(original))
+
+			By("giving the way back up")
+			updateCluster(ctx, func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Rollout.MigrationDelay = &metav1.Duration{} })
+
+			record := endedSince(ctx, previous, "rollout of contract "+runs, time.Duration(len(nodes))*10*time.Minute)
+			expectSucceeded(record)
+			Expect(record.Completed).To(HaveLen(len(nodes)))
+			inSync(ctx, 2*time.Minute)
+
+			Expect(live()[0].Config.RawV1Alpha1()).NotTo(BeNil())
+			Expect(bundle.Verify(identity, live())).To(Succeed(), "the cluster's identity at contract %s", runs)
+			expectNoReboot(before, snapshot(ctx, harness, nodes))
+
+			Eventually(func(g Gomega) {
+				refresh(ctx, g)
+				g.Expect(tc.Status.Readiness.Migrations).To(BeEmpty())
+			}).WithContext(ctx).WithTimeout(2 * time.Minute).Should(Succeed())
+		}
+
 		By("taking the configs back to the older form")
 		move(older, append(legacyForm(layers), talosv1alpha1.ConfigSource{Inline: legacyInstall}), legacyForm, "VolumeConfig/EPHEMERAL")
 		Expect(live()[0].Config.UnattendedInstallConfig()).To(BeNil(), "the config is written in the older form")
@@ -1779,7 +1938,7 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		Expect(hashes()).To(Equal(original))
 		expectNoReboot(before, snapshot(ctx, harness, nodes))
 		Expect(rejectedRPCs(ctx)).To(BeZero())
-	}, NodeTimeout(100*time.Minute))
+	}, NodeTimeout(140*time.Minute))
 
 	// The upkeep of etcd (docs/scope.md §14.6). A database on a cluster this young is small and
 	// not half empty, so the spec asks for it at a threshold every database is over: what is
@@ -1821,7 +1980,7 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			tc.Spec.Management.Maintenance = talosv1alpha1.CapabilityEnabled
 		})
 
-		record := endedSince(ctx, previous, "defragmentation", time.Duration(len(members))*8*time.Minute)
+		record := endedSince(ctx, previous, "defragmentation", time.Duration(len(members))*8*time.Minute+10*time.Minute)
 		Expect(record.Type).To(Equal(talosv1alpha1.OperationEtcdDefragment))
 		expectSucceeded(record)
 		Expect(record.Completed).To(ConsistOf(members))
