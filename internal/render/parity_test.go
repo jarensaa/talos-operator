@@ -121,62 +121,71 @@ func TestParityWithTalosctl(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, role := range []machine.Type{machine.TypeControlPlane, machine.TypeWorker} {
-		t.Run(role.String(), func(t *testing.T) {
-			// With a single output type, --output names the file rather than a directory.
-			generated := filepath.Join(dir, role.String()+".yaml")
+	// The contracts a cluster may pin: talosctl generates for its own unless told otherwise.
+	for _, version := range []string{"v1.14", "v1.15"} {
+		contract, err := config.ParseContractFromVersion(version)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-			talosctl(t, dir, "gen", "config", talostest.ClusterName, talostest.Endpoint,
-				"--with-secrets", "secrets.yaml",
-				"--install-image", talostest.InstallImage,
-				"--kubernetes-version", talostest.KubernetesVersion,
-				"--output-types", role.String(),
-				"--with-docs=false", "--with-examples=false",
-				"--output", generated,
-			)
+		for _, role := range []machine.Type{machine.TypeControlPlane, machine.TypeWorker} {
+			t.Run(version+"/"+role.String(), func(t *testing.T) {
+				// With a single output type, --output names the file rather than a directory.
+				generated := filepath.Join(dir, version+"-"+role.String()+".yaml")
 
-			patchArgs := []string{"--patch", "@node.patch.yaml", "--patch", "@network.patch.yaml"}
-			patches := [][]byte{[]byte(nodePatch), []byte(networkPatch)}
+				talosctl(t, dir, "gen", "config", talostest.ClusterName, talostest.Endpoint,
+					"--with-secrets", "secrets.yaml",
+					"--talos-version", version,
+					"--install-image", talostest.InstallImage,
+					"--kubernetes-version", talostest.KubernetesVersion,
+					"--output-types", role.String(),
+					"--with-docs=false", "--with-examples=false",
+					"--output", generated,
+				)
 
-			if role == machine.TypeControlPlane {
-				patchArgs = append(patchArgs, "--patch", "@controlplane.patch.yaml")
-				patches = append(patches, []byte(controlPlanePatch))
-			}
+				patchArgs := []string{"--patch", "@node.patch.yaml", "--patch", "@network.patch.yaml"}
+				patches := [][]byte{[]byte(nodePatch), []byte(networkPatch)}
 
-			patched := filepath.Join(dir, role.String()+"-patched.yaml")
-			talosctl(t, dir, append(append([]string{"machineconfig", "patch", generated}, patchArgs...), "--output", patched)...)
+				if role == machine.TypeControlPlane {
+					patchArgs = append(patchArgs, "--patch", "@controlplane.patch.yaml")
+					patches = append(patches, []byte(controlPlanePatch))
+				}
 
-			raw, err := os.ReadFile(patched)
-			if err != nil {
-				t.Fatal(err)
-			}
+				patched := filepath.Join(dir, version+"-"+role.String()+"-patched.yaml")
+				talosctl(t, dir, append(append([]string{"machineconfig", "patch", generated}, patchArgs...), "--output", patched)...)
 
-			parsed, err := talos.ParseMachineConfig(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+				raw, err := os.ReadFile(patched)
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			want, err := render.Normalize(parsed)
-			if err != nil {
-				t.Fatal(err)
-			}
+				parsed, err := talos.ParseMachineConfig(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			got, err := render.Render(render.Input{
-				ClusterName:       talostest.ClusterName,
-				Endpoint:          talostest.Endpoint,
-				KubernetesVersion: talostest.KubernetesVersion,
-				Contract:          config.TalosVersion1_14,
-				Bundle:            bundle,
-				Role:              role,
-				InstallImage:      talostest.InstallImage,
-				Patches:           patches,
+				want, err := render.Normalize(parsed)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				got, err := render.Render(render.Input{
+					ClusterName:       talostest.ClusterName,
+					Endpoint:          talostest.Endpoint,
+					KubernetesVersion: talostest.KubernetesVersion,
+					Contract:          contract,
+					Bundle:            bundle,
+					Role:              role,
+					InstallImage:      talostest.InstallImage,
+					Patches:           patches,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				compareDocs(t, want, got)
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			compareDocs(t, want, got)
-		})
+		}
 	}
 }
 
