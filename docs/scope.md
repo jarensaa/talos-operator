@@ -1683,7 +1683,7 @@ The proposer opens a pull request for a version only when:
 - the cluster is adopted, healthy, and at rest: no operation in flight or halted, and `VersionsReachable` true;
 - every node runs what the version needs: the lowest Talos and the lowest kubelet in `status.versions` are held against it, beside the versions the file names. A node that has no TalosMachine is upgraded by nobody, and may run less than the file says;
 - Flux has caught up: the Kustomization is Ready, not suspended, and what the repository says is what the cluster has;
-- the release has been known for `minimumAge`. No upstream says when a release came out, which is why `bump` cannot wait (§12.29). The proposer runs all the time and remembers when it first saw one.
+- the release of a next minor has been known for `minimumAge`, 24 hours unless set. A patch release waits for no time (decided 2026-12-22, by the owner): it may fix a vulnerability, which nothing here can tell, and its pull request changes nothing before a human merges it. Neither Talos nor Kubernetes has an upgrade across a major version, and none is proposed; once there is one, it waits 72 hours. No upstream says when a release came out, which is why `bump` cannot wait (§12.29). The proposer runs all the time and remembers when it first saw one.
 
 This is what `bump` in a scheduled job cannot do. It sees a file; the proposer sees whether the last change arrived and worked.
 
@@ -1717,8 +1717,8 @@ spec:
   propose:
     record: true
     migrations: true
-    talos: {upTo: Minor, minimumAge: 72h}        # None | Patch | Minor
-    kubernetes: {upTo: Minor, minimumAge: 72h}
+    talos: {upTo: Minor, minimumAge: 24h}        # None | Patch | Minor
+    kubernetes: {upTo: Minor, minimumAge: 24h}
   suspend: false
 status:
   next: {kind: BeforeUpgrade, to: talos-1.15/ipvs-kube-proxy}    # and waitingFor, while it is not open

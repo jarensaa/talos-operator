@@ -310,7 +310,8 @@ func (p *pass) changes(ctx context.Context) ([]change, error) {
 			setting = p.tp.Spec.Propose.Kubernetes
 		}
 
-		if setting.MinimumAge != nil {
+		// A patch may fix a vulnerability, and its pull request changes nothing before it is merged.
+		if setting.MinimumAge != nil && !c.Patch {
 			c.After = seen.Add(setting.MinimumAge.Duration)
 		}
 

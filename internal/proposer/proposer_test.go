@@ -567,14 +567,15 @@ func TestTheRecordOfAnEmptyCluster(t *testing.T) {
 	}
 }
 
-func ready(minor string) *talosv1alpha1.Readiness {
-	return &talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{Minor: minor, State: talosv1alpha1.ReadinessReady}}
+// ready is a cluster that the next minor of Talos asks nothing of.
+func ready() *talosv1alpha1.Readiness {
+	return &talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{Minor: "v1.15", State: talosv1alpha1.ReadinessReady}}
 }
 
 func TestAPatchTakesThePlaceOfAMinor(t *testing.T) {
 	w := newWorld(t, written)
 	w.release("v1.15.0")
-	w.atRest(ready("v1.15"))
+	w.atRest(ready())
 	w.pass()
 
 	minor := w.one("Upgrade Talos to v1.15.0")
@@ -588,13 +589,35 @@ func TestAPatchTakesThePlaceOfAMinor(t *testing.T) {
 	}
 
 	w.merge(patch)
-	w.atRest(ready("v1.15"))
+	w.atRest(ready())
 	w.pass()
 
 	// It comes back: the proposer closed it, and nobody said no.
 	if again := w.one("Upgrade Talos to v1.15.0"); again.Number == minor.Number {
 		t.Fatal("the old one is open again")
 	}
+}
+
+// TestAPatchWaitsForNoTime has a wait set, which is for minors alone.
+func TestAPatchWaitsForNoTime(t *testing.T) {
+	w := newWorld(t, written)
+	w.proposer(func(tp *talosv1alpha1.TalosProposer) {
+		tp.Spec.Propose.Talos.MinimumAge = &metav1.Duration{Duration: 72 * time.Hour}
+		tp.Spec.Propose.Kubernetes.MinimumAge = &metav1.Duration{Duration: 72 * time.Hour}
+	})
+	w.release("v1.14.9", "v1.15.0")
+	w.atRest(ready())
+	w.pass()
+
+	w.merge(w.one("Upgrade Talos to v1.14.9"))
+	w.source.Latest["1.37"] = "1.37.9"
+	w.atRest(ready())
+	w.pass()
+
+	w.merge(w.one("Upgrade Kubernetes to 1.37.9"))
+	w.atRest(ready())
+	w.pass()
+	w.none("not before ")
 }
 
 func TestClosingIsANo(t *testing.T) {
@@ -654,7 +677,10 @@ func TestWhatItWaitsFor(t *testing.T) {
 		change  func(w *world)
 		waiting string
 	}{
-		"a release that is new": {func(w *world) {
+		"a minor that is new": {func(w *world) {
+			w.source.Talos = []string{"v1.14.2"}
+			w.release("v1.15.0")
+			w.atRest(ready())
 			w.proposer(func(tp *talosv1alpha1.TalosProposer) {
 				tp.Spec.Propose.Talos.MinimumAge = &metav1.Duration{Duration: 72 * time.Hour}
 			})
@@ -757,7 +783,7 @@ func TestWhatRunsDecides(t *testing.T) {
 			w := newWorld(t, strings.NewReplacer("v1.14.2", tc.talos, "1.37.1", tc.kubernetes).Replace(written))
 			tc.change(w)
 
-			readiness := ready("v1.15")
+			readiness := ready()
 			readiness.Kubernetes = &talosv1alpha1.ReleaseReadiness{Minor: "1.38", State: talosv1alpha1.ReadinessReady}
 			w.atRest(readiness)
 			w.cluster(func(c *talosv1alpha1.TalosCluster) { c.Status.Versions = tc.running })

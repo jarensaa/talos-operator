@@ -133,10 +133,11 @@ spec:
                       are proposed.
                     properties:
                       minimumAge:
-                        default: 72h
+                        default: 24h
                         description: |-
-                          MinimumAge is how long a release has to have been known before it is proposed. It counts from
-                          when the proposer first saw it.
+                          MinimumAge is how long the release of a next minor has to have been known before it is
+                          proposed. It counts from when the proposer first saw it. A patch release never waits: it may
+                          fix a vulnerability, and nothing here can tell.
                         type: string
                         x-kubernetes-validations:
                         - message: must not be negative
@@ -169,10 +170,11 @@ spec:
                       are proposed.
                     properties:
                       minimumAge:
-                        default: 72h
+                        default: 24h
                         description: |-
-                          MinimumAge is how long a release has to have been known before it is proposed. It counts from
-                          when the proposer first saw it.
+                          MinimumAge is how long the release of a next minor has to have been known before it is
+                          proposed. It counts from when the proposer first saw it. A patch release never waits: it may
+                          fix a vulnerability, and nothing here can tell.
                         type: string
                         x-kubernetes-validations:
                         - message: must not be negative

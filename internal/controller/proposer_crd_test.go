@@ -61,7 +61,7 @@ var _ = Describe("The TalosProposer kind", func() {
 
 		for _, versions := range []talosv1alpha1.ProposeVersions{got.Spec.Propose.Talos, got.Spec.Propose.Kubernetes} {
 			Expect(versions.UpTo).To(Equal(talosv1alpha1.ProposeMinor))
-			Expect(versions.MinimumAge.Duration).To(Equal(72 * time.Hour))
+			Expect(versions.MinimumAge.Duration).To(Equal(24 * time.Hour))
 		}
 	})
 
