@@ -147,6 +147,8 @@ func (r *TalosClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 
 	r.applyObservation(tc, obs)
 	r.observeVersions(ctx, tc, obs)
+	reportBackupRequired(tc)
+	reportBackupCurrent(tc, r.now())
 	r.observeCertificates(ctx, tc, obs)
 
 	var adoptErr error

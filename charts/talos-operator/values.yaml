@@ -121,10 +121,15 @@ versionSources:
 # Gates (spec.rollout.gates on a TalosCluster) are conditions on objects in the cluster, such as a
 # storage cluster's health. The operator reads a gate's object with its own ServiceAccount and may
 # read nothing it is not granted here: one rule for every kind a gate names, with the verb get.
+# The object spec.backup.object names is read the same way, and is granted here too.
 gates:
   rules: []
   # - apiGroups: ["ceph.rook.io"]
   #   resources: ["cephclusters"]
+  #   verbs: ["get"]
+  # - apiGroups: [""]
+  #   resources: ["configmaps"]
+  #   resourceNames: ["etcd-offsite"]
   #   verbs: ["get"]
 
 # Pull requests from the cluster (docs/guide.md, "Pull requests from the cluster"). For a cluster

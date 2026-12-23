@@ -76,11 +76,14 @@ A pull request that runs the cluster gets one control plane and one worker (`CON
 |---|---|
 | Prose, `docs/`, unit tests | the unit tests |
 | The proposer, its Git host, and the `validate`, `bump` and `migrate` commands: `internal/{proposer,githost,manifests,bump,validate}`, their files in `cmd`, the proposer's chart template | their unit tests, against the same stand-in for GitHub the suite uses, and the chart's checks |
+| Encrypting a backup of etcd and uploading it to S3: `internal/backup` | its tests, against a stand-in for the bucket |
 | Alerts and dashboards | promtool and the exporter's tests |
 | `config/` | the chart has a copy of what it uses, and CI refuses a stale one: a change that reaches the chart runs the cluster by the copy |
 | CI other than `e2e.yml`, release tooling, hooks | their own jobs |
 
-Everything the operator process is built from runs it, and so do the chart, `go.mod`, the image and the harness. `make e2e-scope-check`, part of the unit job, reads what `cmd/main.go` imports and fails when a package on the list has become part of the operator. The planner of the proposer (`internal/plan/propose.go`) is in a package the operator uses, so it runs the cluster too.
+Everything else the operator process is built from runs it, and so do the chart, `go.mod`, the image and the harness. `make e2e-scope-check`, part of the unit job, reads what `cmd/main.go` imports and fails when a package on the list has become part of the operator. The planner of the proposer (`internal/plan/propose.go`) is in a package the operator uses, so it runs the cluster too.
+
+The suite takes no backup of etcd: there is no S3 service to test the upload against. `internal/backup` and the controller's specs cover it against a stand-in for the bucket and a fake Talos, so nothing in CI has the operator read a snapshot from a real etcd. That is why a change to `internal/backup` alone skips the cluster. It is the one package of the operator that does, and `hack/e2e/scope-check.sh` names it as the exception. What calls it (`internal/controller/etcdbackup.go`) and a new version of its libraries (`go.mod`) still run it.
 
 What is given up: the suite's last spec has the proposer open pull requests in a real cluster, with Flux, and a change to the proposer alone is merged, and released, without it. The weekly run catches it afterwards. A larger change to the proposer is worth a manual run first (`gh workflow run e2e.yml --ref my-branch`). To see what a branch would do:
 

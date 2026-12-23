@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"slices"
 	"strings"
+	"time"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 )
@@ -72,6 +73,8 @@ const (
 	BlockGateClosed         = talosv1alpha1.ReasonGateClosed
 	// BlockOutsideWindow: no maintenance window is open.
 	BlockOutsideWindow = talosv1alpha1.ReasonOutsideWindow
+	// BlockBackupNotRecent: the upgrade needs a recent backup of etcd, and none is known.
+	BlockBackupNotRecent = talosv1alpha1.ReasonBackupNotRecent
 	// BlockInvalid: spec.rollout cannot be understood.
 	BlockInvalid = talosv1alpha1.ReasonInvalidRollout
 	// BlockIncompatible: a node cannot be taken to the version or installer its spec asks for.
@@ -156,6 +159,33 @@ func gateBlock(gate Gate) block {
 	}
 
 	return block{cmp.Or(gate.block, BlockGateClosed), gate.Reason}
+}
+
+// backupBlock: why there is no backup of etcd that an upgrade may start on, if there is none.
+func backupBlock(why string) block {
+	if why == "" {
+		return block{}
+	}
+
+	return block{BlockBackupNotRecent, why}
+}
+
+// maxClockSkew is how far in the future the time of a backup may lie: clocks differ a little.
+const maxClockSkew = 5 * time.Minute
+
+// BackupProblem says why a backup taken at that time is none an upgrade may start on, or returns
+// "". What it says stays the same while nothing changes: it ends up in a condition.
+func BackupProblem(taken time.Time, maxAge time.Duration, now time.Time) string {
+	at := taken.UTC().Format(time.RFC3339)
+
+	switch {
+	case taken.After(now.Add(maxClockSkew)):
+		return "the newest backup of etcd says it was taken at " + at + ", which is in the future"
+	case now.Sub(taken) > maxAge:
+		return "the newest backup of etcd was taken at " + at + ", longer ago than spec.backup.maxAge " + maxAge.String()
+	default:
+		return ""
+	}
 }
 
 // abortStands reports whether an abort still covers what is pending. It does while any machine

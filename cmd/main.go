@@ -210,6 +210,10 @@ func setupControllers(mgr ctrl.Manager, resolver *target.Resolver, observations 
 		return fmt.Errorf("TalosCluster controller: %w", err)
 	}
 
+	if err := (&controller.EtcdBackupReconciler{Client: mgr.GetClient(), Resolver: resolver}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("etcd backup controller: %w", err)
+	}
+
 	if err := (&controller.TalosMachineReconciler{
 		Client:          mgr.GetClient(),
 		Scheme:          mgr.GetScheme(),

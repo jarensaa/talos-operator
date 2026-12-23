@@ -274,6 +274,8 @@ type KubernetesSettings struct {
 	// be run; an upgrade that was not checked does not start.
 	Problems  []string
 	Unchecked string
+	// NoBackup says why there is no recent backup of etcd although spec.backup asks for one.
+	NoBackup string
 	// Release is what the release the hop leads to asks of the cluster.
 	Release Release
 	// Policy is the user's rollout policy as it stands now (docs/scope.md §6.4).
@@ -427,6 +429,7 @@ func PlanKubernetes(machines []KubernetesMachine, s KubernetesSettings, p Pass) 
 		unchecked,
 		unread,
 		abortedBlock(out.AbortStands, "the upgrade to this version"),
+		backupBlock(s.NoBackup),
 		gateBlock(VerifyGate(p).And(s.Policy.Gates())),
 	)
 

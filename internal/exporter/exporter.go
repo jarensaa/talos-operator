@@ -103,6 +103,10 @@ var (
 		"When the validity of a certificate the cluster depends on began.", clusterLabels, "certificate")
 	clusterDefragmentedDesc = desc("cluster_etcd_defragmented_timestamp_seconds",
 		"When the operator last began to defragment etcd. There only once it has.", clusterLabels)
+	clusterBackupDesc = desc("cluster_etcd_backup_timestamp_seconds",
+		"When the newest backup of etcd the operator took was taken. There only once it took one.", clusterLabels)
+	clusterBackupSizeDesc = desc("cluster_etcd_backup_size_bytes",
+		"The size of that backup in the bucket.", clusterLabels)
 
 	operationInfoDesc = desc("operation_info", "The operation that holds the cluster. Always 1.",
 		clusterLabels, "type", "target")
@@ -340,6 +344,13 @@ func (c *Collector) clusterMetrics(tc *talosv1alpha1.TalosCluster) []prometheus.
 
 	if done := st.Maintenance; done != nil && done.EtcdDefragmentedAt != nil {
 		out = append(out, gauge(clusterDefragmentedDesc, seconds(*done.EtcdDefragmentedAt), base...))
+	}
+
+	if done := st.Backup; done != nil && done.TakenAt != nil {
+		out = append(out,
+			gauge(clusterBackupDesc, seconds(*done.TakenAt), base...),
+			gauge(clusterBackupSizeDesc, float64(done.Size), base...),
+		)
 	}
 
 	if op := st.Operation; op != nil {

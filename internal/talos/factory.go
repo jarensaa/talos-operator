@@ -138,6 +138,17 @@ func (f *Factory) Keeper(ctx context.Context, t Target) (Keeper, error) {
 	return &machineryKeeper{forfeiter{r}}, nil
 }
 
+// Snapshotter returns a client that can stream a snapshot of etcd and do nothing else. Callers
+// hand it out only while spec.backup.etcd asks for backups (docs/scope.md §8.5.4).
+func (f *Factory) Snapshotter(ctx context.Context, t Target) (Snapshotter, error) {
+	c, err := f.client(ctx, t, accessSnapshot)
+	if err != nil {
+		return nil, err
+	}
+
+	return &machinerySnapshotter{c}, nil
+}
+
 // Maintenance returns a connection to the machine that waits in maintenance mode at addr.
 // Callers ask for it only while spec.management.membership is Enabled, and close it when they
 // are done: it is not cached, because the key it pins is that of one conversation.

@@ -250,7 +250,7 @@ subjects:
     namespace: {{ .Release.Namespace }}
 {{- with .Values.gates.rules }}
 ---
-# What the gates of spec.rollout.gates read (docs/scope.md §6.4). The operator has no permission
+# What the gates of spec.rollout.gates and spec.backup read (docs/scope.md §6.4, §8.5.4). The operator has no permission
 # for arbitrary kinds: every kind a gate names is granted here, by whoever installs the chart.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

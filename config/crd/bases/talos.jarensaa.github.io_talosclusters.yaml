@@ -58,6 +58,159 @@ spec:
           spec:
             description: TalosClusterSpec defines the desired state of TalosCluster.
             properties:
+              backup:
+                description: |-
+                  Backup has the operator back up etcd, and keeps upgrades from starting without a recent
+                  backup (docs/scope.md §8.5.4).
+                properties:
+                  etcd:
+                    description: |-
+                      Etcd has the operator back up etcd to a bucket, whatever spec.management says: a snapshot
+                      changes nothing on the cluster.
+                    properties:
+                      interval:
+                        default: 6h
+                        description: Interval is how long after one backup the next
+                          is taken.
+                        type: string
+                        x-kubernetes-validations:
+                        - message: interval must be at least 10m
+                          rule: duration(self) >= duration('10m')
+                      recipients:
+                        description: |-
+                          Recipients are the public keys the backups are encrypted to; any one of the private keys
+                          opens them. Only post-quantum keys of age are taken, which begin with age1pq1 (age-keygen -pq
+                          makes one). Keep the private key outside the cluster: the operator never needs it, and a
+                          backup that nobody can open is none.
+                        items:
+                          maxLength: 4096
+                          pattern: ^age1pq1[02-9ac-hj-np-z]+$
+                          type: string
+                        maxItems: 8
+                        minItems: 1
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      s3:
+                        description: S3 is the bucket the backups go to.
+                        properties:
+                          bucket:
+                            description: Bucket is its name. The operator does not
+                              create it.
+                            pattern: ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$
+                            type: string
+                          credentialsSecret:
+                            description: |-
+                              CredentialsSecret names a Secret in the TalosCluster's namespace with the keys accessKeyID
+                              and secretAccessKey and, for an endpoint whose certificate the system does not trust, ca.crt.
+                              The key needs to put and get objects, and nothing else.
+                            minLength: 1
+                            type: string
+                          endpoint:
+                            description: Endpoint is the URL of the API, e.g. https://s3.example.com.
+                              It names no bucket.
+                            maxLength: 512
+                            pattern: ^https?://[^/]+/?$
+                            type: string
+                          pathStyle:
+                            description: |-
+                              PathStyle puts the bucket into the path of a request instead of its host name, as Ceph and
+                              MinIO usually need it.
+                            type: boolean
+                          prefix:
+                            description: 'Prefix is put before the name of every object,
+                              as it is: end it in a slash for a folder.'
+                            maxLength: 256
+                            pattern: ^[A-Za-z0-9._/-]*$
+                            type: string
+                          region:
+                            default: us-east-1
+                            description: Region the requests are signed for. Most
+                              APIs that are not Amazon's take any.
+                            minLength: 1
+                            type: string
+                        required:
+                        - bucket
+                        - credentialsSecret
+                        - endpoint
+                        type: object
+                    required:
+                    - recipients
+                    - s3
+                    type: object
+                  maxAge:
+                    description: MaxAge is how old the newest backup may be when an
+                      operation starts.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: maxAge must be positive
+                      rule: duration(self) > duration('0s')
+                  object:
+                    description: |-
+                      Object is where the time of the newest backup is recorded, e.g. a ConfigMap written once the
+                      backup was seen to be complete outside the cluster. Without it the newest backup is the
+                      newest one the operator took, wherever its bucket is: a bucket that is served from the
+                      cluster itself is lost with it, so then name the object that says what was copied out. The
+                      operator needs permission to get it; the chart grants what its gates.rules value lists.
+                    properties:
+                      apiVersion:
+                        description: APIVersion of the object, e.g. ceph.rook.io/v1.
+                        minLength: 1
+                        type: string
+                      kind:
+                        description: Kind of the object, e.g. CephCluster.
+                        minLength: 1
+                        type: string
+                      name:
+                        description: Name of the object.
+                        minLength: 1
+                        type: string
+                      namespace:
+                        description: Namespace of the object; empty for a cluster-scoped
+                          one.
+                        type: string
+                    required:
+                    - apiVersion
+                    - kind
+                    - name
+                    type: object
+                  requiredBefore:
+                    description: |-
+                      RequiredBefore lists the operations that do not start without a recent backup. One that has
+                      started is not held up by a backup that gets old meanwhile.
+                    items:
+                      description: BackedUpOperation is a kind of operation that can
+                        be made to wait for a backup.
+                      enum:
+                      - TalosUpgrade
+                      - KubernetesUpgrade
+                      type: string
+                    maxItems: 2
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: set
+                  takenAt:
+                    description: |-
+                      TakenAt is a CEL expression over the object, as "object", that gives when the newest backup
+                      was taken: a timestamp, or an RFC 3339 string such as object.data.takenAt holds. An object
+                      or a field that is not there, or anything that is not a time, counts as no backup.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: object and takenAt go together
+                  rule: has(self.object) == has(self.takenAt)
+                - message: set etcd, requiredBefore or both
+                  rule: has(self.requiredBefore) || has(self.etcd)
+                - message: requiredBefore and maxAge go together
+                  rule: has(self.requiredBefore) == has(self.maxAge)
+                - message: 'requiredBefore needs to know of a backup: set etcd, or
+                    object and takenAt'
+                  rule: '!has(self.requiredBefore) || has(self.object) || has(self.etcd)'
+                - message: maxAge must be longer than etcd.interval, or upgrades wait
+                    although every backup succeeds
+                  rule: '!has(self.maxAge) || has(self.object) || !has(self.etcd)
+                    || duration(self.maxAge) > duration(self.etcd.interval)'
               clusterName:
                 description: ClusterName is the Talos/Kubernetes cluster name. Optional
                   while observing; immutable once set.
@@ -732,6 +885,42 @@ spec:
                     type: array
                 required:
                 - hash
+                type: object
+              backup:
+                description: Backup records the backups of etcd the operator takes
+                  (spec.backup.etcd).
+                properties:
+                  failure:
+                    description: Failure is why no newer one was taken. It is gone
+                      once one is.
+                    properties:
+                      at:
+                        format: date-time
+                        type: string
+                      attempts:
+                        description: Attempts counts the failures since a backup last
+                          succeeded.
+                        format: int32
+                        type: integer
+                      message:
+                        type: string
+                    required:
+                    - at
+                    - attempts
+                    - message
+                    type: object
+                  object:
+                    description: Object is its name in the bucket, and Size its size
+                      there in bytes.
+                    type: string
+                  size:
+                    format: int64
+                    type: integer
+                  takenAt:
+                    description: 'TakenAt is when the newest backup was taken: when
+                      its snapshot was begun.'
+                    format: date-time
+                    type: string
                 type: object
               certificates:
                 description: |-

@@ -61,6 +61,7 @@ type ClientFactory interface {
 	Upgrader(ctx context.Context, t talos.Target) (talos.Upgrader, error)
 	Remover(ctx context.Context, t talos.Target) (talos.Remover, error)
 	Keeper(ctx context.Context, t talos.Target) (talos.Keeper, error)
+	Snapshotter(ctx context.Context, t talos.Target) (talos.Snapshotter, error)
 	Maintenance(ctx context.Context, addr netip.Addr) (talos.Maintenance, error)
 }
 
@@ -119,6 +120,8 @@ var (
 	ErrMembershipDisabled = errors.New("machines are only added and removed while spec.management.membership is Enabled")
 	// ErrMaintenanceDisabled is returned for the client that keeps etcd while maintenance is not enabled.
 	ErrMaintenanceDisabled = errors.New("etcd is only defragmented while spec.management.maintenance is Enabled")
+	// ErrNoBackups is returned for the client that takes snapshots of etcd while no backups are asked for.
+	ErrNoBackups = errors.New("a snapshot of etcd is only taken while spec.backup.etcd is set")
 )
 
 // refusedUnless is the gate of a client that can change a node: nil while spec.management
@@ -193,6 +196,14 @@ func (r *Resolver) ResolveMaintenance(ctx context.Context, tc *talosv1alpha1.Tal
 func (r *Resolver) ResolveKeeper(ctx context.Context, tc *talosv1alpha1.TalosCluster, opts talos.SelectOptions,
 ) (talos.Keeper, error) {
 	return connect(ctx, r, tc, opts, refusedUnless(tc.Spec.Management.MayMaintain(), ErrMaintenanceDisabled), r.Factory.Keeper)
+}
+
+// ResolveSnapshotter returns a client that can stream a snapshot of tc's etcd. A snapshot changes
+// nothing, so it does not depend on spec.management; it holds every Secret of the cluster, so it
+// is refused unless spec.backup.etcd asks for it.
+func (r *Resolver) ResolveSnapshotter(ctx context.Context, tc *talosv1alpha1.TalosCluster, opts talos.SelectOptions,
+) (talos.Snapshotter, error) {
+	return connect(ctx, r, tc, opts, refusedUnless(tc.Spec.Backup.TakesEtcd(), ErrNoBackups), r.Factory.Snapshotter)
 }
 
 // identity loads tc's credentials and selects its endpoints.

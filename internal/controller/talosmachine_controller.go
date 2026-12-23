@@ -443,8 +443,7 @@ func (r *TalosMachineReconciler) observeNode(ctx context.Context, tgt *target.Ta
 				}
 
 				if was := st.Etcd; was != nil {
-					etcd.DBSize = followedSize(was.DBSize, es.DBSize, es.DBSize)
-					etcd.DBSizeInUse = followedSize(was.DBSizeInUse, es.DBSizeInUse, es.DBSize)
+					etcd.DBSize, etcd.DBSizeInUse = followedSizes(was.DBSize, was.DBSizeInUse, es.DBSize, es.DBSizeInUse)
 				}
 
 				st.Etcd = etcd

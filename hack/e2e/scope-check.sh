@@ -17,17 +17,24 @@ module=$(go list -m)
 sources=$(go list -deps -f '{{$p := .}}{{range .GoFiles}}{{$p.ImportPath}}/{{.}}{{"\n"}}{{end}}' ./cmd/main.go |
   sed -n "s|^$module/||p")
 grep -q '^internal/controller/' <<<"$sources" || { fail "the operator's sources were not found"; exit 1; }
-while IFS= read -r file; do runs "$file"; done <<<"$sources"
+while IFS= read -r file; do
+  case "$file" in
+    # The one part of the operator that skips the cluster: the suite never runs it. What calls it,
+    # internal/controller, is not excepted. Nothing the suite does run belongs here.
+    internal/backup/*) skips "$file" ;;
+    *) runs "$file" ;;
+  esac
+done <<<"$sources"
 
 for path in cmd/main.go go.mod go.sum Dockerfile Makefile .github/workflows/e2e.yml \
   test/e2e/githost_test.go internal/talos/integration_test.go hack/e2e/cluster-up.sh hack/e2e/deploy.sh \
   charts/talos-operator/values.yaml charts/talos-operator/templates/deployment.yaml \
-  charts/talos-operator/files/admission-policies.yaml internal/somethingnew/new.go somethingnew; do
+  charts/talos-operator/files/admission-policies.yaml internal/controller/etcdbackup.go internal/somethingnew/new.go somethingnew; do
   runs "$path"
 done
 
 for path in README.md docs/scope.md internal/githost/github.go internal/githost/githosttest/server.go \
-  internal/proposer/pass.go cmd/propose.go internal/plan/rollout_test.go config/samples/kustomization.yaml \
+  internal/backup/s3.go internal/backup/backuptest/server.go internal/proposer/pass.go cmd/propose.go internal/plan/rollout_test.go config/samples/kustomization.yaml \
   charts/talos-operator/files/alerts.yaml .github/workflows/test.yml hack/release/commits.sh; do
   skips "$path"
 done

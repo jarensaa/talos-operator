@@ -41,6 +41,10 @@ func (m Management) MayChangeMembership() bool {
 	return m.ManagesConfig() && m.Membership == CapabilityEnabled
 }
 
+// TakesEtcd reports whether the operator is to take backups of etcd. It is no capability: a
+// snapshot changes nothing on the cluster, and is taken while the operator only observes too.
+func (b *Backup) TakesEtcd() bool { return b != nil && b.Etcd != nil }
+
 // MayMaintain reports whether the operator may do the upkeep it does by itself, defragmenting
 // etcd: maintenance is Enabled and config is Manage.
 func (m Management) MayMaintain() bool {

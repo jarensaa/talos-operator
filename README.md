@@ -301,7 +301,8 @@ It takes the newest release of the minor the file names, then the newest of the 
 | Adding, removing and replacing machines | Implemented |
 | Shrinking the control plane below three, wiping disks other than Talos's own | Not planned |
 | Metrics, alerts and a dashboard for what the operator knows | Implemented |
-| Backups, etcd snapshots included | Not planned: they are the cluster owner's |
+| Encrypted etcd snapshots to an S3 bucket | Implemented |
+| Restoring etcd, and backups of anything else | Not planned: they are the cluster owner's |
 
 The API is `v1alpha1` and may change incompatibly between releases.
 

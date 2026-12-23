@@ -74,6 +74,8 @@ const (
 	accessMembership
 	// accessUpkeep additionally allows what the upkeep of etcd is made of (checkUpkeep).
 	accessUpkeep
+	// accessSnapshot allows streaming a snapshot of etcd, and nothing else: not even a read.
+	accessSnapshot
 	// accessMaintenance is the connection to a machine in maintenance mode: it allows reading
 	// resources and handing the machine its config, and nothing a Reader may do besides.
 	accessMaintenance
@@ -94,6 +96,7 @@ var allowlists = [accessCount]allowlist{
 	accessUpgrade:     checkUpgrade,
 	accessMembership:  checkMembership,
 	accessUpkeep:      checkUpkeep,
+	accessSnapshot:    checkSnapshot,
 	accessMaintenance: checkMaintenance,
 }
 
