@@ -43,6 +43,10 @@ jobs:
       - name: Modules, generated code and formatting are committed
         run: make committed
 
+      # Which pull requests skip the e2e cluster: nothing the operator is built from may.
+      - name: Check what runs the e2e
+        run: make e2e-scope-check
+
       # test-unit skips the regenerate/fmt/vet prerequisites of `make test`: the step above checks
       # them and golangci-lint runs vet.
       - name: Test
