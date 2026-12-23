@@ -521,7 +521,7 @@ A release candidate is only proposed to a cluster with `versions.channel: Candid
        keySecret: {name: talos-proposer-github}
    ```
 
-5. **Create a TalosProposer** next to the TalosCluster:
+5. **Create a TalosProposer** in the TalosCluster's namespace, applied by another Flux Kustomization than the TalosCluster's. The proposer waits for that one to be Ready, so with `wait: true` it would wait for itself:
 
    ```yaml
    apiVersion: talos.jarensaa.github.io/v1alpha1
