@@ -608,6 +608,7 @@ The operator then does the following:
    - If `secretsRef` points to an existing Secret, it is **verified, not trusted**: a mismatch is reported.
    - Otherwise the operator writes the bundle to `secretsRef` (no ownerRef; defaults to `<cluster>-talos-secrets`, key `secrets.yaml`) and sets `SecretsBackedUp=False` until the user annotates that they have exported it off-cluster.
    - The annotation is `talos.jarensaa.github.io/secrets-backed-up: <bundle hash>`; the condition message carries the hash. Tying it to the hash means a changed bundle needs a fresh confirmation.
+   - Both conditions about the bundle, `SecretsMatchLive` and `SecretsBackedUp`, are kept up to date for as long as the TalosCluster exists, also while config is `Manage`: the Secret is its owner's to change. Once the cluster is adopted, a Secret that is gone makes both `Unknown` and is not written again.
    - `SecretsBackedUp` is informational and never gates management: recovery from cluster loss uses fresh PKI (§12.7), so an off-cluster copy is only break-glass for a running cluster whose every client certificate is lost.
    - `acceptedCAs` and extra etcd encryption keys cannot be represented in the bundle, so they become part of the proposed cluster-wide config.
 4. **Resources.**

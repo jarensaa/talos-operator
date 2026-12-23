@@ -34,6 +34,7 @@ The conditions tell you where it is:
 | `SecretsMatchLive` | The secrets bundle, recovered or supplied, is the one every node's config was made with. |
 | `ResourcesDerived` | The operator wrote the pools and machines. False with reason `ChangedElsewhere` names resources it left alone because someone else set a value the cluster contradicts. |
 | `ConfigProven` | The resources render exactly what every node runs, and Talos's dry run agrees. The first time this is true, the cluster is adopted. |
+| `SecretsBackedUp` | You confirmed that a copy of the secrets bundle exists outside the cluster ([how](#keeping-the-secrets-bundle)). It holds nothing up. |
 
 `status.adoption.notes` lists what is worth knowing before you take the resources over, such as a node whose Talos version differs from the one its config installs.
 
@@ -51,6 +52,26 @@ Two Secrets appear next to the resources, and the operator never deletes them:
 
 - `my-cluster-talos-secrets`: the cluster's secrets bundle, recovered from a control plane.
 - `my-cluster-adoption-backup`: a copy of every node's config as it was before adoption.
+
+### Keeping the secrets bundle
+
+The bundle holds the cluster's certificate authorities and keys, and only the cluster has it until you copy it out. Whoever has it controls the cluster, so store it encrypted. Then annotate the Secret with the hash that the `SecretsBackedUp` condition shows, and the condition turns true. If the bundle ever changes, it turns false again and shows the new hash.
+
+If you keep your manifests in Git, keep the Secret there too, encrypted with a tool that decrypts it on the way into the cluster, such as SOPS with Flux. The operator reads the Secret like any other and checks it against every node; it never needs the decryption key. Put the annotation in the same file:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: my-cluster-talos-secrets
+  namespace: talos-operator
+  annotations:
+    talos.jarensaa.github.io/secrets-backed-up: sha256:<hash from the condition>
+stringData:
+  secrets.yaml: <encrypted>
+```
+
+Encrypt the values before you commit, never after. Keep the decryption key outside the cluster, and keep your delivery tool from deleting the Secret when the file goes away (with Flux, the annotation `kustomize.toolkit.fluxcd.io/prune: disabled`).
 
 ### Bringing your own resources
 
