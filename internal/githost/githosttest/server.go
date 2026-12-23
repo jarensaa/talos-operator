@@ -571,7 +571,8 @@ func (s *Server) api(r *http.Request, path string) (any, int, error) {
 
 		tree, err := s.tree(text("base_tree"), files)
 
-		return map[string]any{keySHA: tree}, http.StatusCreated, err
+		// A tree's own "tree" is the list of what is in it, where a commit's is an object.
+		return map[string]any{keySHA: tree, "tree": entries}, http.StatusCreated, err
 	case call == "POST git/commits":
 		if body["author"] != nil || body["committer"] != nil {
 			return nil, 0, errors.New("GitHub signs no commit that names its author")
