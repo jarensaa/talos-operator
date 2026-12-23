@@ -1160,7 +1160,7 @@ What the earlier plan kept under "M9, later" and is no longer planned (§12.26):
 
 ### Owned by no milestone, and needing a decision
 
-- **Before Talos 1.15, a changed etcd argument takes effect only when its node reboots** (§6.3, §12.27). Restarting etcd one control plane at a time, behind the etcd gates, is an operation the operator does not have, and will not need once 1.14 is no longer supported. On such a node a change under `cluster.etcd` waits for the node's next reboot without anything saying so, and the metrics switch leaves etcd out.
+- **Before Talos 1.15, a changed etcd argument takes effect only when its node reboots** (§6.3, §12.27). Restarting etcd one control plane at a time, behind the etcd gates, is an operation the operator does not have. 1.14 stays supported (§15.6), so the need does not go away by itself. On such a node a change under `cluster.etcd` waits for the node's next reboot without anything saying so, and the metrics switch leaves etcd out.
 
 - **Upgrading the operator itself.** The API is `v1alpha1` and may change between releases, but nothing says what a release may change in it, or how stored objects get from one shape to the next. How the CRDs themselves are upgraded is settled (§12.15). The rest needs a rule before a real cluster depends on it.
 - **Scale.** Nodes are read one after the other and workers roll one at a time. Both are right for a handful of nodes and wrong for a hundred.
@@ -1428,7 +1428,7 @@ These cover etcd, kubelet, apid and containerd logs, which are not pod logs and 
 ### 14.4 Upgrade-path awareness
 
 Built with M6: §7.5 describes it. What the earlier plan had here and M6 left out:
-- **Talos minors stepping one at a time, onto each minor's newest patch.** Talos's own tables allow more, and the operator follows the tables. Within the two minors this operator supports there is only one step to take.
+- **Talos minors stepping one at a time, onto each minor's newest patch.** Talos's own tables allow more, and the operator follows the tables.
 - **A richer `status.versions`**, with every release marked as supported or not and a recommended path that the spec does not ask for. Status lists what exists and plans what the spec asks for.
 - **The schematic as data**: declaring extensions and kernel arguments in the spec and letting the operator derive the schematic ID.
 
@@ -1488,7 +1488,7 @@ Status: **built** (2026-12-22, §12.31). §15.1 describes what existed before it
 
 Talos and Kubernetes each release a minor several times a year. §7.3 and §7.4 take a cluster from one version to another safely. They do not know what a release asks of its users before and after: a setting to change first, a default that moved, a config format that will be removed. Today that knowledge is in release notes, and whether anybody read them is not recorded anywhere. This section is how that work is done once per release, by whom, and what stops an upgrade when it was not done.
 
-A new **major** version of either is refused (`talos.SupportsTalos`, `plan.KubernetesHops`), and stays refused until upstream says how such an upgrade works. Nothing here is designed for one.
+A new **major** version of either is refused (`talos.SupportsTalos`, `plan.KubernetesHops`), until the operator supports it. It is to support majors as it does minors (§15.6), but how an upgrade to one works is upstream's to say first, so nothing here is designed for one yet.
 
 ### 15.1 What exists, and where it stops
 
@@ -1593,15 +1593,18 @@ For an owner who runs these commands, a minor is then: the operator's release th
 | When | What | By |
 |---|---|---|
 | Upstream's first beta | A scheduled job (`.github/workflows/release-watch.yml`) compares the notes with what was reviewed, builds and tests against the pre-release libraries, and keeps one issue: the sections to review, and what broke | the job |
-| Until the release candidate | Verdicts proposed with the upstream passage each rests on; the code that `Handled`, `Check` and `Migrate` entries need | Claude or a contributor |
-| Release candidate | The `Acknowledge` and `Migrate` entries decided. e2e on three control planes: from the previous minor, through the upgrade, to the new contract | the owner; the e2e |
-| Upstream's release | The notes compared with the ones reviewed: a section that is new or changed is in the issue again | the job |
+| Release candidate, or earlier by hand | A weekly task (`tasks` in `.github/jensbot.yml`) opens a pull request: verdicts proposed with the upstream passage each rests on, and the code that `Handled`, `Check` and `Migrate` entries need | Claude, asked by Jensbot, or a contributor |
+| Before that is merged | The `Acknowledge` and `Migrate` entries decided. e2e on three control planes: from the previous minor, through the upgrade, to the new contract | the owner; the e2e |
+| Upstream's release | The notes compared with the ones reviewed: a section that is new or changed is in the issue again, and the task proposes its verdict | the job; Claude |
 | After it | The way through on a real cluster, then the operator's release | the owner |
 
 - **Kubernetes comes second.** A Talos minor is supported first, with the Kubernetes it shares with the one before. The new Kubernetes minor is supported when go-kubernetes's list for it is final.
-- **Two Talos minors are supported.** Dropping the older one is a breaking change of the operator, and is refused while a migration to the newer one's contract does not exist.
+- **Every Talos release from 1.14.0 on stays supported**, patches, minors and majors, and every Kubernetes release those run (decided by the owner 2026-12-23; before, it was two Talos minors). A new release adds to the range and takes nothing out of it. A single release may still be refused where it is known not to work. 1.13 is supported too, and is the only minor that may be dropped: that is a breaking change of the operator, and a change of its own.
+- **What the range costs** is that behaviour that differs between minors stays in the code for good, as etcd's restarts do (§6.3), and that a cluster may pass several minors, with the records of each (§15.2). The e2e takes only the newest step; older minors rest on the unit tests.
 - **The scheduled e2e has to be seen to work.** Its run on three control planes failed for three weeks in December 2026 before any test started, on a directory the workflow expected, and nobody was told. The same job puts a scheduled run that failed into its issue.
-- **An issue and not a pull request**, which the first design had. A pull request would need a job that writes to the repository and runs upstream's newest code. The issue is written by a job that runs none of it.
+- **The scheduled job writes an issue, and the changes come from Jensbot's fixer.** The first design had the job open the pull request, which takes a job that writes to the repository and runs upstream's newest code, so it became an issue, written by a job that runs none of it. The issue stays: it also says what betas ask for, and that a scheduled e2e run failed.
+- **The task does run upstream's newest code with a token that writes**, which is accepted for what it saves. It runs in Claude Code's sandbox, which keeps the Claude token from it but not the network or the fixer App's token. That token is for this repository alone, ends within an hour, and can change neither workflows nor `main`. Release notes can steer Claude too. So Jensbot never merges a task's pull request: the owner reads it as a stranger's.
+- **The task covers Talos and Kubernetes**: final releases, and Talos's candidates (§15.8). It takes one release at a time. A run that finds nothing closes its pull request, and none starts while an earlier one is open.
 - **The e2e goes to the newest minor**, release candidates included while there is nothing else: every pull request boots the minor before, is held for the acknowledgements, upgrades, waits for the way back to end, and goes to the new contract and back. The weekly run does it on three control planes, with the newest Kubernetes minor.
 
 ### 15.7 Worked example: Talos 1.15
