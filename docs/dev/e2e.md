@@ -56,7 +56,7 @@ Addresses: the provisioner assigns `10.5.0.1` to the gateway, then control plane
 ## CI is the e2e path
 
 Local runs are optional. The `E2E` workflow (`.github/workflows/e2e.yml`) runs the same harness on a GitHub-hosted Linux runner, where sudo is passwordless and `/dev/kvm` is available. It runs:
-- on every pull request. A first job skips the cluster when nothing it exercises changed, so the check can be required;
+- on every pull request that can change what the cluster shows (below). A first job decides, and a skipped check counts as passed, so the check can be required;
 - weekly (Mondays), with three control planes, to catch drift such as new Image Factory builds or Talos releases;
 - on demand (`workflow_dispatch`), with the cluster shape you ask for.
 
@@ -66,7 +66,27 @@ The job starts cluster creation in the background as soon as QEMU and `talosctl`
 
 **When the nodes never come up, look at `reach.txt`** in the `e2e-diagnostics` artifact of the failed run, next to the VMs' console logs. `hack/e2e/reach` asks the registries from the runner in ways that differ in one thing each: with the handshake a node sends, with the same in smaller segments, and without the post-quantum key share in one small packet, one nearly full packet, and two. What the ways that fail have in common is what is in the way. `links.txt` and `iptables.txt` have the runner's links and its forwarding.
 
-Every pull request runs one control plane and one worker (`CONTROLPLANES=1 WORKERS=1 VM_CPUS=1.0`), which is quick and is the required check.
+A pull request that runs the cluster gets one control plane and one worker (`CONTROLPLANES=1 WORKERS=1 VM_CPUS=1.0`), which is the required check. It takes about 80 minutes.
+
+### What runs the cluster
+
+`hack/e2e/scope.sh` lists the paths that do **not** need the cluster, and a pull request skips it when it changes nothing else. A path that is not on the list runs it, and so does a failure to decide.
+
+| Skips the cluster | What checks it instead |
+|---|---|
+| Prose, `docs/`, unit tests | the unit tests |
+| The proposer, its Git host, and the `validate`, `bump` and `migrate` commands: `internal/{proposer,githost,manifests,bump,validate}`, their files in `cmd`, the proposer's chart template | their unit tests, against the same stand-in for GitHub the suite uses, and the chart's checks |
+| Alerts and dashboards | promtool and the exporter's tests |
+| `config/` | the chart has a copy of what it uses, and CI refuses a stale one: a change that reaches the chart runs the cluster by the copy |
+| CI other than `e2e.yml`, release tooling, hooks | their own jobs |
+
+Everything the operator process is built from runs it, and so do the chart, `go.mod`, the image and the harness. `make e2e-scope-check`, part of the unit job, reads what `cmd/main.go` imports and fails when a package on the list has become part of the operator. The planner of the proposer (`internal/plan/propose.go`) is in a package the operator uses, so it runs the cluster too.
+
+What is given up: the suite's last spec has the proposer open pull requests in a real cluster, with Flux, and a change to the proposer alone is merged, and released, without it. The weekly run catches it afterwards. A larger change to the proposer is worth a manual run first (`gh workflow run e2e.yml --ref my-branch`). To see what a branch would do:
+
+```bash
+git diff --no-renames --name-only origin/main... | hack/e2e/scope.sh
+```
 
 **Three control planes run weekly, and on request** (docs/scope.md §12.13). A manual run of the workflow takes the number of control planes and workers, and the memory per worker, as inputs, and `--ref` picks the branch:
 

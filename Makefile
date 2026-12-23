@@ -110,6 +110,10 @@ e2e-cluster-down: ## Destroy the QEMU e2e Talos cluster. Requires sudo.
 e2e-deploy: ## Build the operator image, load it into the e2e cluster's nodes and install the chart.
 	E2E_DIR=$(E2E_DIR) hack/e2e/deploy.sh
 
+.PHONY: e2e-scope-check
+e2e-scope-check: ## Check which changes run the e2e cluster on a pull request (hack/e2e/scope.sh).
+	hack/e2e/scope-check.sh
+
 E2E_PACKAGES ?= ./internal/talos/... ./test/e2e/...
 
 .PHONY: test-parity
