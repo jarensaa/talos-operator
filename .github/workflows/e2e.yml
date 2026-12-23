@@ -25,8 +25,8 @@ on:
   schedule:
     - cron: "0 3 * * 1"
   # Runs on every pull request so "QEMU Talos cluster" can be a required check. The changes job
-  # skips the cluster for PRs that touch nothing it exercises; GitHub treats a skipped required
-  # job as passing.
+  # skips the cluster for PRs that cannot change what it shows (hack/e2e/scope.sh); GitHub treats
+  # a skipped required job as passing.
   pull_request:
 
 concurrency:
@@ -42,8 +42,8 @@ env:
   # the one of pull requests is refused first, for a flag that 1.37 removed.
   KUBERNETES_VERSION: ${{ (inputs.kubernetes || (github.event_name == 'schedule' && '1.38') || '1.37') == '1.38' && '1.37.0' || '1.36.0' }}
   KUBERNETES_UPGRADE_TO: ${{ (inputs.kubernetes || (github.event_name == 'schedule' && '1.38') || '1.37') == '1.38' && '1.38.0' || '1.37.0' }}
-  # One control plane and one worker for pull requests: quick, and enough for what every change
-  # must show. The weekly run has three control planes.
+  # One control plane and one worker for pull requests: enough for what every change
+  # that runs it must show. The weekly run has three control planes.
   CONTROLPLANES: ${{ inputs.controlplanes || (github.event_name == 'schedule' && '3') || '1' }}
   WORKERS: ${{ inputs.workers || '1' }}
   # One machine more than the cluster has, left in maintenance mode: the one the suite adds,
@@ -73,17 +73,23 @@ jobs:
             echo "e2e=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          pattern='^(api/|cmd/|internal/|test/e2e/|hack/e2e/|config/|charts/|Dockerfile$|go\.mod$|go\.sum$|Makefile$|\.github/workflows/e2e\.yml$)'
-          if git diff --name-only "$BASE"...HEAD | grep -qE "$pattern"; then
+          # --no-renames: a file that moved away counts where it was, too.
+          git diff --no-renames --name-only "$BASE"...HEAD > "$RUNNER_TEMP/changed"
+          hack/e2e/scope.sh < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/relevant"
+          if [ -s "$RUNNER_TEMP/relevant" ]; then
             echo "e2e=true" >> "$GITHUB_OUTPUT"
+            { echo "The cluster runs for:"; echo; sed 's/.*/- `&`/' "$RUNNER_TEMP/relevant"; } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "e2e=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing in this change needs the cluster (docs/dev/e2e.md)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   e2e:
     name: QEMU Talos cluster
     needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    # Skipped only on a clear no. A skipped required check counts as passed, and a job whose need
+    # failed is skipped by default, so without this a failure to decide would let anything through.
+    if: ${{ !cancelled() && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     # A Talos upgrade reboots every node and a Kubernetes upgrade restarts every component on each,
     # and the larger shapes have four nodes.
