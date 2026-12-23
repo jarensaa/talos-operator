@@ -458,7 +458,12 @@ func (g *GitHub) Commit(ctx context.Context, change Change) error {
 
 	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.Path, b.Path) })
 
-	var tree, commit commitAnswer
+	// Not a commitAnswer: a tree's "tree" is a list.
+	var tree struct {
+		SHA string `json:"sha"`
+	}
+
+	var commit commitAnswer
 
 	if err := g.call(ctx, http.MethodPost, g.repo()+"/git/trees",
 		map[string]any{"base_tree": parent.Tree.SHA, "tree": entries}, &tree); err != nil {
