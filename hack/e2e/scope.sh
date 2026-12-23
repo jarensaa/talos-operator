@@ -24,8 +24,10 @@ needs_cluster() {
     internal/bump/* | internal/githost/* | internal/manifests/* | internal/proposer/* | internal/validate/*) return 1 ;;
     charts/talos-operator/templates/proposer.yaml) return 1 ;;
 
-    # The bucket the unit tests back etcd up to. The suite takes no backup (docs/dev/e2e.md).
-    internal/backup/backuptest/*) return 1 ;;
+    # Encrypting a backup of etcd and putting it into a bucket. The operator does hold this, but
+    # the suite takes no backup, so its cluster shows nothing about it (docs/dev/e2e.md). It is the
+    # one exception, and scope-check.sh names it.
+    internal/backup/*) return 1 ;;
 
     # Nothing in the suite's cluster reads these; promtool and the exporter's tests do.
     charts/talos-operator/files/alerts.yaml | charts/talos-operator/files/dashboard*.json) return 1 ;;
