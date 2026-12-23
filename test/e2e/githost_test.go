@@ -68,16 +68,6 @@ func newGitHost(ctx context.Context, files map[string]string) *gitHost {
 	server, err := githosttest.New(GinkgoT().TempDir(), files)
 	Expect(err).NotTo(HaveOccurred())
 
-	url, ca := serveToNodes(ctx, server)
-
-	return &gitHost{Server: server, url: url, ca: ca}
-}
-
-// serveToNodes serves over HTTPS at an address the cluster's nodes reach, until the spec ends, and
-// returns its URL and the certificate it is served under.
-func serveToNodes(ctx context.Context, handler http.Handler) (string, []byte) {
-	GinkgoHelper()
-
 	// The address this machine has towards the nodes. Nothing is sent to find it.
 	towards, err := (&net.Dialer{}).DialContext(ctx, "udp", net.JoinHostPort(harnessNodes()[0].String(), "9"))
 	Expect(err).NotTo(HaveOccurred())
@@ -89,7 +79,7 @@ func serveToNodes(ctx context.Context, handler http.Handler) (string, []byte) {
 	Expect(err).NotTo(HaveOccurred())
 
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "e2e"},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "e2e git host"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
 		IPAddresses: []net.IP{address}, IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -102,14 +92,17 @@ func serveToNodes(ctx context.Context, handler http.Handler) (string, []byte) {
 	Expect(err).NotTo(HaveOccurred())
 
 	web := &http.Server{
-		Handler: handler, ReadHeaderTimeout: time.Minute,
+		Handler: server, ReadHeaderTimeout: time.Minute,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
 	}
 
 	go func() { _ = web.ServeTLS(listener, "", "") }() //nolint:errcheck // it ends with the spec
 	DeferCleanup(web.Close)
 
-	return "https://" + listener.Addr().String(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	return &gitHost{
+		Server: server, url: "https://" + listener.Addr().String(),
+		ca: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+	}
 }
 
 func fluxObject(kind, group string, spec map[string]any) *unstructured.Unstructured {

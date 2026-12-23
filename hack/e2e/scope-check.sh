@@ -27,7 +27,7 @@ for path in cmd/main.go go.mod go.sum Dockerfile Makefile .github/workflows/e2e.
 done
 
 for path in README.md docs/scope.md internal/githost/github.go internal/githost/githosttest/server.go \
-  internal/proposer/pass.go cmd/propose.go internal/plan/rollout_test.go config/samples/kustomization.yaml \
+  internal/backup/backuptest/server.go internal/proposer/pass.go cmd/propose.go internal/plan/rollout_test.go config/samples/kustomization.yaml \
   charts/talos-operator/files/alerts.yaml .github/workflows/test.yml hack/release/commits.sh; do
   skips "$path"
 done
