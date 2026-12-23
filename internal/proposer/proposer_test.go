@@ -478,6 +478,7 @@ func TestFromTheRecordToTheContract(t *testing.T) {
 	w.atRest(&talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{
 		Minor: "v1.15", State: talosv1alpha1.ReadinessAcknowledge,
 		Acknowledge: []talosv1alpha1.ReadinessItem{item("talos-1.15/api-access")},
+		Notes:       []talosv1alpha1.ReadinessItem{item("talos-1.15/image-gc")},
 	}})
 	w.pass()
 
@@ -486,6 +487,11 @@ func TestFromTheRecordToTheContract(t *testing.T) {
 
 	if err != nil || !strings.Contains(proposed, "talos: v1.15.0") || !strings.Contains(proposed, "# acknowledged:") ||
 		!strings.Contains(proposed, "talos-1.15/api-access") || !strings.Contains(minor.Body, releases.Do("talos-1.15/api-access")) {
+		t.Fatalf("the file is:\n%s\nand the pull request:\n%s", proposed, minor.Body)
+	}
+
+	// What is only good to know is said, and is nothing to uncomment.
+	if strings.Contains(proposed, "image-gc") || !strings.Contains(minor.Body, releases.Do("talos-1.15/image-gc")) {
 		t.Fatalf("the file is:\n%s\nand the pull request:\n%s", proposed, minor.Body)
 	}
 

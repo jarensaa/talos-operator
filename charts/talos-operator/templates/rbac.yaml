@@ -120,7 +120,8 @@ subjects:
 ---
 # Upgrades reboot nodes, and drain them first (docs/scope.md §7.3): cordon and uncordon the Node,
 # list its pods wherever they live, and evict them, which is what makes PodDisruptionBudgets count.
-# Nothing else about pods: no reading their logs, no deleting them past a budget.
+# Nothing else about pods: no reading their logs, no deleting them past a budget. The pods and the
+# CronJobs are also listed to see which mount a directory a new Talos keeps them out of (§15.3).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -137,6 +138,9 @@ rules:
   - apiGroups: [""]
     resources: ["pods/eviction"]
     verbs: ["create"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["list"]
   # Read once before a drain, to name the budgets it may not get past.
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]

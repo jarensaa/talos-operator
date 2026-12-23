@@ -79,6 +79,8 @@ type Outcome struct {
 	// Acknowledge names what the release asks for and a human has to look at. The upgrade waits
 	// until spec.versions.acknowledged lists each, which is theirs to write.
 	Acknowledge []validate.Finding
+	// Notes is what will be different after the upgrade. Nothing waits for it.
+	Notes []validate.Finding
 	// Held says what was not taken although nothing is wrong: a release this operator does not
 	// upgrade to, or one whose turn has not come.
 	Held []string
@@ -141,7 +143,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			}
 
 			step := choice.Step
-			out.Step, out.Acknowledge, out.File = &step, written.Acknowledge, filepath.Join(w.root, written.File)
+			out.Step, out.Acknowledge, out.Notes = &step, written.Acknowledge, written.Notes
+			out.File = filepath.Join(w.root, written.File)
 
 			return written.Repository, nil
 		}
@@ -239,10 +242,10 @@ func each(ctx context.Context, opts Options, fn func(*Writer, *manifests.Reposit
 	}
 
 	for _, f := range found {
-		if f.Skipped {
-			result.NotChecked = append(result.NotChecked, f)
-		} else {
+		if f.Problem() {
 			result.Invalid = append(result.Invalid, f)
+		} else {
+			result.NotChecked = append(result.NotChecked, f)
 		}
 	}
 

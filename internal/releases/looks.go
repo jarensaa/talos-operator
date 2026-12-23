@@ -17,6 +17,7 @@ package releases
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -75,12 +76,51 @@ func secureBoot(m Machine) Answer {
 	return Answer{Applies: *m.SecureBoot}
 }
 
-func selinuxEnforcing(m Machine) Answer {
-	if m.SELinuxEnforcing == nil {
+// EtcKubernetes is the one entry that asks what the workloads of the cluster mount (Machine.HostPaths).
+const EtcKubernetes = "talos-1.15/etc-kubernetes"
+
+// maxNamed bounds how many workloads an answer names.
+const maxNamed = 5
+
+// etcKubernetes: the machine enforces SELinux, and a workload mounts /etc/kubernetes, something in
+// it, or a directory it is in.
+func etcKubernetes(m Machine) Answer {
+	if m.SELinuxEnforcing != nil && !*m.SELinuxEnforcing {
+		return Answer{}
+	}
+
+	if m.HostPaths == nil {
+		return Answer{Unknown: true, Detail: "what the workloads mount of a node was not read"}
+	}
+
+	var who []string
+
+	for _, p := range m.HostPaths {
+		if at := path.Clean("/" + p.Path); within(at, "/etc/kubernetes") || within("/etc/kubernetes", at) {
+			who = append(who, p.Workload+" ("+at+")")
+		}
+	}
+
+	switch {
+	case len(who) == 0:
+		return Answer{}
+	case m.SELinuxEnforcing == nil:
 		return Answer{Unknown: true, Detail: "whether it enforces SELinux was not read"}
 	}
 
-	return Answer{Applies: *m.SELinuxEnforcing}
+	slices.Sort(who)
+	who = slices.Compact(who)
+
+	if more := len(who) - maxNamed; more > 0 {
+		who = append(who[:maxNamed], fmt.Sprintf("%d more", more))
+	}
+
+	return yes("these mount it, or a directory it is in: %s", strings.Join(who, ", "))
+}
+
+// within reports whether a clean, absolute path is a directory or in it.
+func within(p, dir string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
 // defaultTimeServers: the node keeps its time by Talos's default server.

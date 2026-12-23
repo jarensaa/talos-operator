@@ -311,6 +311,7 @@ status:
       findings: []                    # what stands in the way: id, message, machines
       unread: []                      # what could not be looked at
       acknowledge: [ { id: talos-1.15/ipvs, message: … } ]
+      notes: [ { id: talos-1.15/image-gc, message: … } ]   # only said: nothing waits for it
     migrations: [ { id: talos-1.14/version-contract, message: …, notBefore: … } ]
   certificates:                       # from when until when each is valid (§14.6): the operator's client
     - { name: operator, issuedAt: …, expiresAt: … }   # certificate, and the authorities os, kubernetes,
@@ -1480,20 +1481,21 @@ One record for every Talos and every Kubernetes minor the operator upgrades to, 
 | `NotAffected` | Nothing the operator does or a cluster declares depends on it | New `talosctl` commands |
 | `Handled` | The operator had to change, and did; names the test that shows it | Seventeen new document kinds have a class |
 | `Check` | A cluster may have to change something first, and the operator can tell | kube-proxy in IPVS mode without the kernel module that is no longer loaded |
-| `Acknowledge` | A cluster may have to change something first, and the operator cannot tell | Something reads `/etc/kubernetes` from a pod |
+| `Acknowledge` | A cluster may have to change something first, and the operator cannot tell | Something in the cluster uses IPVS, which no object says |
+| `Note` | Something is different afterwards, and nothing breaks that does not mend itself or can be changed then. It is said and holds nothing up | The kubelet removes unused images earlier |
 | `Migrate` | Something is to change after the upgrade, by when, and what does it | `.cluster.etcd` to `EtcdCAConfig` and `EtcdMemberConfig` |
 | `Unlisted` | Found by reading the code, and in no section of the notes | |
 
 - **A test holds the range to the records.** `internal/releases/outlines` has the headings of every release's notes with a hash of what is under each. A supported minor without a record, a section no entry names, and an entry whose section is gone fail the build. That is what turns "raise the constant" into "do the review".
 - **`hack/notes/notes.py`** writes the outlines from the notes upstream publishes. `notes.py check` says which sections are new or were changed since they were reviewed, with their text.
-- **What an entry looks at** is Go too: the config a node runs, whether it has Secure Boot on, whether SELinux enforces. It answers yes, no or "not known".
+- **What an entry looks at** is Go too: the config a node runs, whether it has Secure Boot on, whether SELinux enforces, what the workloads mount of it. It answers yes, no or "not known".
 - **An upgrade over more than one minor** asks for the entries of every minor it passes.
 - **It is not a second compatibility matrix.** §7.5 says the operator keeps no rules of its own beside machinery's and go-kubernetes's, and that stays so for what those know. A record holds only what they do not say. An entry they come to cover is deleted.
 
 ### 15.3 The way through an upgrade
 
 1. **Preflight.** Every `Check` of the records on the way runs against the cluster before any node is touched, where the Secure Boot question is asked today (§7.3). A finding refuses the upgrade of every machine (`Incompatible`). A check that could not be read refuses it as well (`Unverified`). The same is asked at rest for the next minor, so that status says what stands in the way before anybody asks for the version (§16.3). One check is the same for every release and catches a class of its own: every node's config is loaded and validated by the newest machinery, which the operator is built with. **Every check is about the config the node runs**, not the one the spec renders: an upgrade changes the system first and the config after it (§7.3), so what the new system starts with is the old config. A repair therefore has to be rolled out before the version is changed, and `validate --base` says so: it asks about the configs of the base.
-2. **Acknowledgements.** An `Acknowledge` entry has a name, such as `talos-1.15/etc-kubernetes`. The upgrade does not start until `spec.versions.acknowledged` lists it. It is in the spec and not an annotation because the spec is what is reviewed in Git, and because `validate` can then say what is missing before the merge. The operator shows an entry only where it may apply. One that could never apply would teach people to acknowledge without reading. Until then the upgrade is held with `AcknowledgementRequired`, and `validate` fails.
+2. **Acknowledgements.** An `Acknowledge` entry has a name, such as `talos-1.15/ipvs`. The upgrade does not start until `spec.versions.acknowledged` lists it. It is in the spec and not an annotation because the spec is what is reviewed in Git, and because `validate` can then say what is missing before the merge. The operator shows an entry only where it may apply. One that could never apply would teach people to acknowledge without reading, and so would one the operator could have answered itself: what the cluster can be asked is asked of it. `talos-1.15/etc-kubernetes` appears only where a node enforces SELinux and a pod or a CronJob mounts the directory, something in it or a directory it is in, and names them; where they could not be listed, it appears. They are listed at most every ten minutes, and only while the answer depends on them. What only differs is a `Note`: in status and in the pull request, and never waited for. Until then the upgrade is held with `AcknowledgementRequired`, and `validate` fails.
 3. **Changes before the upgrade** are ordinary config changes in the old format, rolled out by §6.3 while the cluster still runs the old version.
 4. **The upgrade**, as §7.3 and §7.4 have it.
 5. **Verification** is what it was: a node is verified, and the cluster stays healthy for the soak. A check of its own for an entry was not needed for any release so far, and is not built.
@@ -1584,9 +1586,9 @@ From the notes of v1.15.0-rc.0 (2026-12-09), and from building this repository a
 | containerd: configuration version 4 | `Check` | Settings that moved are ignored without an error. Look for the moved sections in `CRICustomizationConfig` and the legacy file. The ones an extension ships cannot be seen: `Acknowledge` where the schematic has extensions. |
 | Kernel: IPVS | `Check` | IPVS is no longer loaded by default. Applies where kube-proxy runs in IPVS mode. An external load balancer in the cluster may use it too: `Acknowledge`. |
 | Extension services: multipath | `Check` | Applies where the schematic has `multipath-tools`: its config moves to an `EtcFileConfig` before the extension is updated. The notes of 1.14 say it too. |
-| Security: `/etc/kubernetes` | `Acknowledge` | Pods can no longer read it where SELinux enforces. |
-| Secure Boot: lockdown | `Acknowledge` | Applies where Secure Boot is on: `integrity` in place of `confidentiality`. The notes of 1.14 say it too, so a cluster on 1.14 may have it already. |
-| Kubernetes: image GC thresholds | `Acknowledge` | A node with a disk more than 75% full removes unused images after the upgrade. |
+| Security: `/etc/kubernetes` | `Acknowledge` | Pods can no longer read it where SELinux enforces. Asked only where a workload mounts it. |
+| Secure Boot: lockdown | `Handled` | `integrity` in place of `confidentiality`. Talos does it from 1.14.0 on, so the record of 1.14 asks and this one does not. |
+| Kubernetes: image GC thresholds | `Note` | A node with a disk more than 75% full removes unused images after the upgrade. |
 | trustd: certificate check | `Migrate` | On workers, only once every control plane runs 1.15. An upgrade takes workers first (§7.3), which is why this belongs after it and not into it. |
 | Disk SMART, workload resources | `Migrate`, optional | Defaults of the new contract. They classify as Unknown until they have a class. |
 | PKI key types | `NotAffected` | Existing clusters keep their CAs. |

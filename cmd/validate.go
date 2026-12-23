@@ -142,6 +142,12 @@ func validateCommand(ctx context.Context, args []string, stdout, stderr io.Write
 			continue
 		}
 
+		if f.Note {
+			fmt.Fprintln(stdout, "note:", f) //nolint:errcheck // to a terminal
+
+			continue
+		}
+
 		problems++
 
 		fmt.Fprintln(stdout, "problem:", f) //nolint:errcheck // to a terminal

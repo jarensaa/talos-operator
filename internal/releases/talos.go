@@ -150,27 +150,25 @@ var talosRecords = []Record{
 				"kube-vip, keepalived), or load ip_vs and its schedulers with KernelModuleConfig documents",
 		},
 		{
-			Section: "Kernel", Verdict: Acknowledge, ID: "talos-1.15/lockdown",
-			Why: "The notes of 1.14 say it too; a machine that came through that had it then.",
-			Do: "a machine with Secure Boot starts with lockdown=integrity in place of confidentiality: add lockdown=confidentiality to the " +
-				"schematic's kernel arguments if you need it",
-			Applies: secureBoot,
+			Section: "Kernel", Verdict: Handled, Test: "TestLockdownIsAskedOnce",
+			Why: "What it says of lockdown=confidentiality became so with 1.14 (T/pkg/machinery/imager/quirks/quirks.go, " +
+				"ForcesLockdownConfidentiality), which every machine runs or passes on the way. The record of 1.14 asks.",
 		},
 		{
 			Section: "Kubernetes", Verdict: Handled, Test: "TestWhatATalosUpgradeFinds",
 			Why: "Webhook settings of the API server that are now rejected are found by talos-1.15/config-refused. The rest of the section is new, or mends itself.",
 		},
 		{
-			Section: "Kubernetes", Verdict: Acknowledge, ID: "talos-1.15/image-gc",
-			Why: "How full the disks are is not read.",
-			Do: "the kubelet removes unused images from 75% of a full disk on, and no longer from 85%: make sure that no node depends on an " +
-				"image it cannot pull again, or set the thresholds in the kubelet's configuration",
+			Section: "Kubernetes", Verdict: Note, ID: "talos-1.15/image-gc",
+			Why: "An image that is needed again is pulled again, and the thresholds can be set before or after.",
+			Do: "the kubelet removes unused images once a disk is 75% full, and no longer at 85%: set the thresholds in the kubelet's " +
+				"configuration if a node depends on an image it cannot pull again",
 			Applies: defaultImageGC,
 		},
 		{
-			Section: "Security", Verdict: Acknowledge, ID: "talos-1.15/etc-kubernetes",
-			Why: "Which pods read the path is not in a machine config.",
-			Do:  "pods can no longer read /etc/kubernetes of a node that enforces SELinux: make sure that none does", Applies: selinuxEnforcing,
+			Section: "Security", Verdict: Acknowledge, ID: EtcKubernetes,
+			Why: "Which workloads mount the path can be seen, and not whether they read it, which many that mount all of / do not.",
+			Do:  "pods can no longer read /etc/kubernetes of a node that enforces SELinux: make sure that none needs to", Applies: etcKubernetes,
 		},
 		{
 			Section: "Talos API Access", Verdict: Acknowledge, ID: "talos-1.15/api-access",

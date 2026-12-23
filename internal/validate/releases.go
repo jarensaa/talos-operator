@@ -68,6 +68,13 @@ func (c *check) releases(acknowledged []string) {
 				"%s waits until spec.versions.acknowledged lists %s, once somebody made sure of this: %s", step, i.ID, i.Message)})
 		}
 
+		for _, i := range found.Notes {
+			if !i.Unsure {
+				c.findings = append(c.findings, Finding{Object: c.object, Note: true, Message: fmt.Sprintf(
+					"%s changes this, and waits for nothing: %s: %s", step, i.ID, i.Message)})
+			}
+		}
+
 		for _, i := range found.Unknown {
 			unsure = append(unsure, i.ID)
 		}

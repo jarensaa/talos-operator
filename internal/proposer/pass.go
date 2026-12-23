@@ -62,6 +62,8 @@ type change struct {
 	item   releases.Item
 	fields []bump.Field
 	notes  []manifests.Note
+	// said is what an upgrade will make different, and nothing waits for.
+	said []manifests.Note
 }
 
 // pass is one pass with everything that was read.
@@ -451,6 +453,10 @@ func (p *pass) asked(upgrade change, readiness *talosv1alpha1.ReleaseReadiness, 
 
 	for _, item := range readiness.Acknowledge {
 		upgrade.notes = append(upgrade.notes, manifests.Note{Item: item.ID, Why: releases.Do(item.ID)})
+	}
+
+	for _, item := range readiness.Notes {
+		upgrade.said = append(upgrade.said, manifests.Note{Item: item.ID, Why: releases.Do(item.ID)})
 	}
 
 	return append(out, upgrade)

@@ -1334,6 +1334,30 @@ spec:
                         description: Minor is the minor it is about, e.g. v1.15 of
                           Talos or 1.38 of Kubernetes.
                         type: string
+                      notes:
+                        description: Notes is what will be different and is only said.
+                          Nothing waits for it.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
                       state:
                         description: |-
                           State sums up the rest: ActionRequired while there are findings, Unknown while something was
@@ -1451,6 +1475,30 @@ spec:
                         description: Minor is the minor it is about, e.g. v1.15 of
                           Talos or 1.38 of Kubernetes.
                         type: string
+                      notes:
+                        description: Notes is what will be different and is only said.
+                          Nothing waits for it.
+                        items:
+                          description: ReadinessItem is one thing a release asks for.
+                          properties:
+                            id:
+                              description: ID names it, e.g. talos-1.15/ipvs.
+                              type: string
+                            machines:
+                              description: Machines are the machines it is about;
+                                empty when it is about the cluster.
+                              items:
+                                type: string
+                              type: array
+                            message:
+                              description: Message says what was found and what to
+                                do.
+                              type: string
+                          required:
+                          - id
+                          - message
+                          type: object
+                        type: array
                       state:
                         description: |-
                           State sums up the rest: ActionRequired while there are findings, Unknown while something was
