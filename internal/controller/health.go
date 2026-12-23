@@ -142,6 +142,17 @@ func clip(s string, limit int) string {
 	return s[:cut]
 }
 
+// followedSizes are the sizes status reports for an etcd database and for what is in use of it.
+// Both are of one moment: each followed on its own, status could say that more is in use than
+// there is, and go on saying it.
+func followedSizes(size, inUse, sizeNow, inUseNow int64) (int64, int64) {
+	if followedSize(size, sizeNow, sizeNow) == size && followedSize(inUse, inUseNow, sizeNow) == inUse {
+		return size, inUse
+	}
+
+	return sizeNow, inUseNow
+}
+
 // followedSize is the size status reports for an etcd database. A database changes with every
 // write to the cluster, and status that followed it would be written in every pass: it follows
 // only once the size moved by a twentieth of the database, which is precise enough for a

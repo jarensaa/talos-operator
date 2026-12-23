@@ -62,6 +62,26 @@ func TestFollowedSize(t *testing.T) {
 	}
 }
 
+func TestFollowedSizesAreOfOneMoment(t *testing.T) {
+	const size, inUse = 100 * mebibyte, 97 * mebibyte
+
+	for _, tt := range []struct {
+		name          string
+		size, inUse   int64
+		wantSize, use int64
+	}{
+		{"neither moved far", 101 * mebibyte, 99 * mebibyte, size, inUse},
+		// In use moved by a twentieth and the size did not, which alone would leave 103 of 100.
+		{"what is in use moved", 104 * mebibyte, 103 * mebibyte, 104 * mebibyte, 103 * mebibyte},
+		{"the size moved", 110 * mebibyte, 98 * mebibyte, 110 * mebibyte, 98 * mebibyte},
+	} {
+		gotSize, gotUse := followedSizes(size, inUse, tt.size, tt.inUse)
+		if gotSize != tt.wantSize || gotUse != tt.use {
+			t.Errorf("%s: got %d of %d, want %d of %d", tt.name, gotUse, gotSize, tt.use, tt.wantSize)
+		}
+	}
+}
+
 func TestClipCutsOnARuneBoundary(t *testing.T) {
 	if got := clip("häää", 4); got != "hä" {
 		t.Fatalf("got %q", got)
