@@ -705,6 +705,100 @@ var _ = Describe("TalosCluster observe loop", func() {
 				Expect(met.Message).To(ContainSubstring(plan.PreconditionNoPendingConfig))
 			})
 
+			Context("the secrets bundle, once handed over", func() {
+				key := func() client.ObjectKey { return client.ObjectKey{Namespace: ns, Name: clusterName + "-talos-secrets"} }
+
+				status := func(conditionType string) metav1.ConditionStatus {
+					GinkgoHelper()
+
+					c := condition(tc, conditionType)
+					Expect(c).NotTo(BeNil())
+
+					return c.Status
+				}
+
+				// store puts a bundle in place of the one in the Secret, as whoever owns it would.
+				store := func(b *secrets.Bundle, annotations map[string]string) {
+					GinkgoHelper()
+
+					data, err := adopt.EncodeBundle(b)
+					Expect(err).NotTo(HaveOccurred())
+
+					s := &corev1.Secret{}
+					Expect(k8sClient.Get(ctx, key(), s)).To(Succeed())
+					s.Data = map[string][]byte{talosv1alpha1.DefaultSecretsKey: data}
+					s.Annotations = annotations
+					Expect(k8sClient.Update(ctx, s)).To(Succeed())
+				}
+
+				BeforeEach(func() {
+					setConfig(talosv1alpha1.ConfigManagementManage)
+					reconcileAll()
+					Expect(status(talosv1alpha1.ConditionConfigHandover)).To(Equal(metav1.ConditionTrue))
+				})
+
+				It("is reported backed up when the Secret carries its hash, and no longer when it does not", func() {
+					Expect(status(talosv1alpha1.ConditionSecretsBackedUp)).To(Equal(metav1.ConditionFalse))
+
+					live := talostest.Bundle(GinkgoT())
+					hash, err := adopt.BundleHash(live)
+					Expect(err).NotTo(HaveOccurred())
+
+					store(live, map[string]string{talosv1alpha1.AnnotationSecretsBackedUp: hash})
+					reconcileAll()
+					Expect(status(talosv1alpha1.ConditionSecretsBackedUp)).To(Equal(metav1.ConditionTrue))
+
+					store(live, nil)
+					reconcileAll()
+					Expect(status(talosv1alpha1.ConditionSecretsBackedUp)).To(Equal(metav1.ConditionFalse))
+				})
+
+				It("is still compared with every node", func() {
+					other, err := secrets.NewBundle(secrets.NewClock(), config.TalosVersion1_14)
+					Expect(err).NotTo(HaveOccurred())
+
+					store(other, nil)
+					reconcileAll()
+
+					match := condition(tc, talosv1alpha1.ConditionSecretsMatchLive)
+					Expect(match.Status).To(Equal(metav1.ConditionFalse))
+					Expect(match.Reason).To(Equal(talosv1alpha1.ReasonMismatch))
+
+					store(talostest.Bundle(GinkgoT()), nil)
+					reconcileAll()
+					Expect(status(talosv1alpha1.ConditionSecretsMatchLive)).To(Equal(metav1.ConditionTrue))
+
+					scenario.AssertNoMutations(GinkgoT())
+				})
+
+				It("keeps its answer while a node that agreed cannot be read, and not when one that is read disagrees", func() {
+					scenario.UpdateNode(workerAddr, func(n *fake.Node) { n.UnreachableWhen = func([]byte) bool { return true } })
+					reconcileAll()
+					Expect(status(talosv1alpha1.ConditionSecretsMatchLive)).To(Equal(metav1.ConditionTrue))
+
+					other, err := secrets.NewBundle(secrets.NewClock(), config.TalosVersion1_14)
+					Expect(err).NotTo(HaveOccurred())
+
+					store(other, nil)
+					reconcileAll()
+					Expect(status(talosv1alpha1.ConditionSecretsMatchLive)).To(Equal(metav1.ConditionFalse))
+				})
+
+				It("says nothing it no longer knows when the Secret is gone, and does not write another", func() {
+					s := &corev1.Secret{}
+					Expect(k8sClient.Get(ctx, key(), s)).To(Succeed())
+					Expect(k8sClient.Delete(ctx, s)).To(Succeed())
+					reconcileAll()
+
+					for _, c := range []string{talosv1alpha1.ConditionSecretsMatchLive, talosv1alpha1.ConditionSecretsBackedUp} {
+						Expect(status(c)).To(Equal(metav1.ConditionUnknown))
+						Expect(condition(tc, c).Reason).To(Equal(talosv1alpha1.ReasonSecretNotFound))
+					}
+
+					Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key(), s))).To(BeTrue())
+				})
+			})
+
 			It("reports drift after the handover and acts on nothing", func() {
 				setConfig(talosv1alpha1.ConfigManagementManage)
 				reconcileAll()

@@ -138,8 +138,7 @@ func (r *TalosClusterReconciler) adopt(ctx context.Context, tc *talosv1alpha1.Ta
 		return false, nil
 	}
 
-	setCondition(st, gen, talosv1alpha1.ConditionSecretsMatchLive, metav1.ConditionTrue, talosv1alpha1.ReasonSucceeded,
-		"the secrets bundle matches every node")
+	setCondition(st, gen, talosv1alpha1.ConditionSecretsMatchLive, metav1.ConditionTrue, talosv1alpha1.ReasonSucceeded, bundleMatches)
 
 	bundleHash := suppliedHash
 	annotations := map[string]string(nil)
@@ -529,6 +528,90 @@ func (r *TalosClusterReconciler) writeBackup(ctx context.Context, tc *talosv1alp
 	return nil
 }
 
+// checkBundle keeps SecretsMatchLive and SecretsBackedUp true to the bundle Secret in a pass that
+// does not run the adoption step, which reports them otherwise: whoever owns the Secret may
+// change it at any time, and most of all once the operator manages the cluster. It writes
+// nothing: only adoption recovers a bundle that is missing.
+func (r *TalosClusterReconciler) checkBundle(ctx context.Context, tc *talosv1alpha1.TalosCluster, obs observation) error {
+	matches := func(status metav1.ConditionStatus, reason, message string) {
+		setCondition(&tc.Status, tc.Generation, talosv1alpha1.ConditionSecretsMatchLive, status, reason, message)
+	}
+
+	unknownBackup := func(reason, message string) {
+		setCondition(&tc.Status, tc.Generation, talosv1alpha1.ConditionSecretsBackedUp, metav1.ConditionUnknown, reason, message)
+	}
+
+	ref := tc.SecretsReference()
+	secret := &corev1.Secret{}
+
+	if err := r.Get(ctx, client.ObjectKey{Namespace: tc.Namespace, Name: ref.Name}, secret); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return fmt.Errorf("get secrets bundle: %w", err)
+		}
+
+		// Before a cluster is adopted there is no bundle to miss: adoption writes it.
+		if adopted(tc) {
+			msg := fmt.Sprintf("secret %s with the secrets bundle does not exist", ref.Name)
+			matches(metav1.ConditionUnknown, talosv1alpha1.ReasonSecretNotFound, msg)
+			unknownBackup(talosv1alpha1.ReasonSecretNotFound, msg)
+		}
+
+		return nil
+	}
+
+	b, err := adopt.DecodeBundle(secret.Data[ref.Key])
+	if err != nil {
+		msg := fmt.Sprintf("secret %s key %s is not a secrets bundle", ref.Name, ref.Key)
+		matches(metav1.ConditionFalse, talosv1alpha1.ReasonParseError, msg)
+		unknownBackup(talosv1alpha1.ReasonParseError, msg)
+
+		return nil //nolint:nilerr // reported in SecretsMatchLive; the parser's error may quote the bundle
+	}
+
+	hash, err := adopt.BundleHash(b)
+	if err != nil {
+		return err
+	}
+
+	reportBackup(tc, ref, secret.Annotations, hash)
+
+	if obs.facts == nil {
+		return nil
+	}
+
+	live, missing := liveNodes(obs.facts)
+	nodes := make([]bundle.Node, 0, len(live))
+
+	for _, n := range live {
+		cfg, err := talos.ParseMachineConfig(n.Config)
+		if err != nil {
+			missing = append(missing, n.Hostname)
+
+			continue
+		}
+
+		nodes = append(nodes, bundle.Node{Name: n.Hostname, Config: cfg})
+	}
+
+	var mismatch *bundle.MismatchError
+
+	switch err := bundle.Verify(b, nodes); {
+	case errors.As(err, &mismatch):
+		matches(metav1.ConditionFalse, talosv1alpha1.ReasonMismatch, err.Error())
+	case err != nil:
+		matches(metav1.ConditionFalse, talosv1alpha1.ReasonFailed, err.Error())
+	case len(missing) == 0 && len(nodes) > 0:
+		matches(metav1.ConditionTrue, talosv1alpha1.ReasonSucceeded, bundleMatches)
+	}
+
+	// Otherwise the nodes that were read agree and some were not read, as while one reboots: what
+	// was last said of all of them stands until all of them are read again.
+	return nil
+}
+
+// bundleMatches is what SecretsMatchLive says of a bundle that is the cluster's.
+const bundleMatches = "the secrets bundle matches every node"
+
 // reportBackup sets SecretsBackedUp from the annotation the user puts on the bundle Secret.
 func reportBackup(tc *talosv1alpha1.TalosCluster, ref talosv1alpha1.SecretKeyReference, annotations map[string]string, hash string) {
 	if annotations[talosv1alpha1.AnnotationSecretsBackedUp] == hash {
@@ -539,6 +622,6 @@ func reportBackup(tc *talosv1alpha1.TalosCluster, ref talosv1alpha1.SecretKeyRef
 	}
 
 	setCondition(&tc.Status, tc.Generation, talosv1alpha1.ConditionSecretsBackedUp, metav1.ConditionFalse, talosv1alpha1.ReasonAwaitingBackup,
-		fmt.Sprintf("export key %s of Secret %s off-cluster, then annotate the Secret with %s=%s",
+		fmt.Sprintf("keep a copy of key %s of Secret %s outside the cluster, for example encrypted in Git, and annotate the Secret with %s=%s",
 			ref.Key, ref.Name, talosv1alpha1.AnnotationSecretsBackedUp, hash))
 }

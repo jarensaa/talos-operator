@@ -160,6 +160,8 @@ func (r *TalosClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			// spec as stored, in the pass that change brings.
 			return ctrl.Result{}, nil
 		}
+	} else {
+		adoptErr = r.checkBundle(ctx, tc, obs)
 	}
 
 	if adoptErr == nil && proving(tc, obs) {
@@ -241,7 +243,8 @@ func proving(tc *talosv1alpha1.TalosCluster, obs observation) bool {
 
 // adopting reports whether the adoption step runs: the cluster is observed only and every
 // adoption precondition holds (docs/scope.md §7.1 stage 1). The step itself only writes resources
-// until the cluster is adopted; after that it keeps checking the secrets bundle against the nodes.
+// until the cluster is adopted; after that it keeps checking the secrets bundle against the nodes,
+// which checkBundle does in every pass this step does not run in.
 func adopting(tc *talosv1alpha1.TalosCluster, obs observation) bool {
 	return !tc.Spec.Management.ManagesConfig() && obs.facts != nil &&
 		meta.IsStatusConditionTrue(tc.Status.Conditions, talosv1alpha1.ConditionAdoptionPreconditionsMet)
