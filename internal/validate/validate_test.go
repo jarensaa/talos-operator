@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,7 +190,7 @@ func run(t *testing.T, opts validate.Options) (problems, skipped []string) {
 	}
 
 	for _, f := range findings {
-		if f.Skipped {
+		if !f.Problem() {
 			skipped = append(skipped, f.String())
 		} else {
 			problems = append(problems, f.String())
@@ -369,17 +370,21 @@ func TestWhatTheReleasesAskFor(t *testing.T) {
 		return run(t, validate.Options{Paths: []string{next.write(t)}, Base: []string{base.write(t)}, Source: source})
 	}
 
-	all := []string{"talos-1.15/ipvs", "talos-1.15/image-gc"}
+	all := []string{"talos-1.15/ipvs"}
 
 	// Nothing is wrong, and nobody said they looked.
 	problems, skipped := check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", ""))
-	if len(problems) != 2 || !strings.Contains(problems[0], "spec.versions.acknowledged lists "+all[0]) ||
-		!strings.Contains(problems[1], all[1]) {
+	if len(problems) != 1 || !strings.Contains(problems[0], "spec.versions.acknowledged lists "+all[0]) {
 		t.Fatalf("problems %q", problems)
 	}
 
+	// What is only good to know is said, and is no problem.
+	if !slices.ContainsFunc(skipped, func(s string) bool { return strings.Contains(s, "talos-1.15/image-gc") }) {
+		t.Fatalf("skipped %q", skipped)
+	}
+
 	// What only a node knows is left to the operator, and that is said.
-	if last := skipped[len(skipped)-1]; !strings.Contains(last, "talos-1.15/lockdown") || !strings.Contains(last, "status.readiness") {
+	if last := skipped[len(skipped)-1]; !strings.Contains(last, "talos-1.15/etc-kubernetes") || !strings.Contains(last, "status.readiness") {
 		t.Fatalf("skipped %q", skipped)
 	}
 

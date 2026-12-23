@@ -16,13 +16,17 @@ limitations under the License.
 package controller
 
 import (
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	talosmachine "github.com/siderolabs/talos/pkg/machinery/config/machine"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/plan"
@@ -86,7 +90,6 @@ var _ = Describe("What a release asks for", func() {
 	}
 
 	It("is said at rest, before anybody asks for the version", func() {
-		h.scenario.UpdateNode(cpAddr, func(n *fake.Node) { n.SecureBoot = true })
 		h.settle(nil)
 
 		Expect(readiness().TalosMinor).To(Equal("v1.14"))
@@ -97,13 +100,8 @@ var _ = Describe("What a release asks for", func() {
 		Expect(next.Minor).To(Equal("v1.15"))
 		Expect(next.State).To(Equal(talosv1alpha1.ReadinessAcknowledge))
 		Expect(next.Findings).To(BeEmpty())
-		Expect(ids(next.Acknowledge)).To(ConsistOf("talos-1.15/ipvs", "talos-1.15/image-gc", "talos-1.15/lockdown"))
-
-		for _, i := range next.Acknowledge {
-			if i.ID == "talos-1.15/lockdown" {
-				Expect(i.Machines).To(Equal([]string{cp1Machine}))
-			}
-		}
+		Expect(ids(next.Acknowledge)).To(ConsistOf("talos-1.15/ipvs"))
+		Expect(ids(next.Notes)).To(ConsistOf("talos-1.15/image-gc"))
 
 		Expect(readiness().Kubernetes).To(BeNil(), "Talos 1.14 runs no Kubernetes newer than the cluster's")
 		Expect(h.scenario.CallsFor(fake.MethodKubernetesUpgradeChecks)).To(BeEmpty())
@@ -112,6 +110,42 @@ var _ = Describe("What a release asks for", func() {
 		before := h.tc.ResourceVersion
 		h.advance(10 * time.Minute)
 		Expect(h.tc.ResourceVersion).To(Equal(before))
+	})
+
+	It("asks about /etc/kubernetes only where a workload mounts it", func() {
+		const asked = "talos-1.15/etc-kubernetes"
+
+		job := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "reads-the-node", Namespace: h.tc.Namespace}}
+		job.Spec.Schedule = "0 3 * * *"
+		job.Spec.JobTemplate.Spec.Template.Spec = corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers:    []corev1.Container{{Name: "a", Image: "registry.example.com/a:1"}},
+			Volumes: []corev1.Volume{{Name: "a", VolumeSource: corev1.VolumeSource{
+				HostPath: &corev1.HostPathVolumeSource{Path: "/etc/kubernetes"}}}},
+		}
+		// What this cluster mounts is not this spec's alone to say, and so is asked by name.
+		who := h.tc.Namespace + "/" + job.Name
+
+		h.scenario.UpdateNode(cpAddr, func(n *fake.Node) { n.SELinuxEnforcing = true })
+		h.settle(nil)
+		Expect(ids(readiness().Talos.Acknowledge)).NotTo(ContainElement(asked))
+
+		Expect(k8sClient.Create(ctx, job)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, job))).To(Succeed()) })
+
+		h.clock = h.clock.Add(mountsInterval)
+		h.settle(nil)
+
+		next := readiness().Talos.Acknowledge
+		at := slices.IndexFunc(next, func(i talosv1alpha1.ReadinessItem) bool { return i.ID == asked })
+		Expect(at).To(BeNumerically(">=", 0), "%v", next)
+		Expect(next[at].Message).To(ContainSubstring(who + " (/etc/kubernetes)"))
+		Expect(next[at].Machines).To(Equal([]string{cp1Machine}))
+
+		By("not asking where SELinux only watches")
+		h.scenario.UpdateNode(cpAddr, func(n *fake.Node) { n.SELinuxEnforcing = false })
+		h.settle(nil)
+		Expect(ids(readiness().Talos.Acknowledge)).NotTo(ContainElement(asked))
 	})
 
 	It("holds the upgrade of every node until somebody acknowledged it", func() {
@@ -141,7 +175,7 @@ var _ = Describe("What a release asks for", func() {
 		})
 		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) {
 			tc.Spec.Versions.Talos = nextTalos
-			tc.Spec.Versions.Acknowledged = []string{"talos-1.15/ipvs", "talos-1.15/image-gc"}
+			tc.Spec.Versions.Acknowledged = []string{"talos-1.15/ipvs"}
 			tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled
 		})
 		h.advance(time.Minute)

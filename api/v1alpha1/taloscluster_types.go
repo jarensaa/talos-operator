@@ -837,6 +837,9 @@ type ReleaseReadiness struct {
 	// lists each.
 	// +optional
 	Acknowledge []ReadinessItem `json:"acknowledge,omitempty"`
+	// Notes is what will be different and is only said. Nothing waits for it.
+	// +optional
+	Notes []ReadinessItem `json:"notes,omitempty"`
 }
 
 // ReadinessItem is one thing a release asks for.

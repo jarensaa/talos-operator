@@ -60,6 +60,9 @@ func SupportsTalos(tag string) (bool, string) {
 //
 // Downgrades are refused outright. Talos allows some, but a downgraded node may not understand
 // the config it has, and nothing here can prove that it does.
+//
+// Without a Kubernetes version nothing is said about Kubernetes: who asks about a running cluster
+// has to refuse for itself when that was not read.
 func UpgradeProblem(from, target, kubernetesVersion string) string {
 	if ok, why := SupportsTalos(target); !ok {
 		return why

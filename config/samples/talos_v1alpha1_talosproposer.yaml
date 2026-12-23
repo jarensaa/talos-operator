@@ -19,7 +19,7 @@ spec:
   propose:
     talos:
       upTo: Minor
-      minimumAge: 72h
+      minimumAge: 24h
     kubernetes:
       upTo: Minor
-      minimumAge: 72h
+      minimumAge: 24h

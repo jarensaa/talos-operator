@@ -66,7 +66,12 @@ type Finding struct {
 	// Acknowledge names the entry of a release record that somebody has to look at: nothing is
 	// wrong, and the operator does not start the upgrade before spec.versions.acknowledged lists it.
 	Acknowledge string
+	// Note marks something that is only said. It fails nothing.
+	Note bool
 }
+
+// Problem reports whether the finding is one that fails the check.
+func (f Finding) Problem() bool { return !f.Skipped && !f.Note }
 
 func (f Finding) String() string { return f.Object + ": " + f.Message }
 
@@ -144,9 +149,9 @@ func Run(ctx context.Context, opts Options) ([]Finding, error) {
 
 	slices.SortStableFunc(findings, func(a, b Finding) int {
 		switch {
-		case a.Skipped == b.Skipped:
+		case a.Problem() == b.Problem():
 			return 0
-		case a.Skipped:
+		case b.Problem():
 			return 1
 		}
 
@@ -295,9 +300,12 @@ func (c *check) summarize(w io.Writer) {
 	problems := 0
 
 	for _, f := range c.findings {
-		if f.Skipped {
+		switch {
+		case f.Skipped:
 			fmt.Fprintf(&b, "- Not checked: %s\n", f)
-		} else {
+		case f.Note:
+			fmt.Fprintf(&b, "- Note: %s\n", f)
+		default:
 			problems++
 
 			fmt.Fprintf(&b, "- **Problem:** %s\n", f)

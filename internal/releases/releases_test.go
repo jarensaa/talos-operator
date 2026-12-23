@@ -107,12 +107,13 @@ func TestWhatATalosUpgradeFinds(t *testing.T) {
 
 // What is asked depends on what the machines are configured with.
 func TestWhatAHumanIsAsked(t *testing.T) {
-	const always15, imageGC = "talos-1.15/ipvs", "talos-1.15/image-gc"
+	const always15 = "talos-1.15/ipvs"
 
 	secure := controlPlane(t)
 	secure.SecureBoot = ptr(true)
 	enforcing := controlPlane(t)
 	enforcing.SELinuxEnforcing = ptr(true)
+	enforcing.HostPaths = []releases.HostPath{{Workload: "a/agent", Path: "/etc/kubernetes/"}}
 
 	kubelet := func(config string) string { return doc + "KubeletConfig\nconfig:\n  " + config + "\n" }
 
@@ -123,12 +124,11 @@ func TestWhatAHumanIsAsked(t *testing.T) {
 		machine       releases.Machine
 		want, wantNot []string
 	}{
-		{"every cluster, to 1.15", releases.Talos, oldTalos, newTalos, controlPlane(t), []string{always15, imageGC},
-			[]string{"talos-1.15/lockdown", "talos-1.15/etc-kubernetes", "talos-1.15/api-access", "talos-1.15/system-reserved"}},
-		{"Secure Boot", releases.Talos, oldTalos, newTalos, secure, []string{"talos-1.15/lockdown"}, nil},
+		{"every cluster, to 1.15", releases.Talos, oldTalos, newTalos, controlPlane(t), []string{always15},
+			[]string{"talos-1.15/lockdown", "talos-1.15/image-gc", "talos-1.15/etc-kubernetes",
+				"talos-1.15/api-access", "talos-1.15/system-reserved"}},
+		{"Secure Boot, to 1.14", releases.Talos, "v1.13.4", oldTalos, secure, []string{"talos-1.14/lockdown"}, nil},
 		{"SELinux", releases.Talos, oldTalos, newTalos, enforcing, []string{"talos-1.15/etc-kubernetes"}, nil},
-		{"thresholds of its own", releases.Talos, oldTalos, newTalos,
-			controlPlane(t, kubelet("imageGCHighThresholdPercent: 85")), nil, []string{imageGC}},
 		{"a reservation without memory", releases.Talos, oldTalos, newTalos,
 			controlPlane(t, kubelet("systemReserved: {cpu: 100m}")), []string{"talos-1.15/system-reserved"}, nil},
 		{"a reservation with memory", releases.Talos, oldTalos, newTalos,
@@ -188,6 +188,98 @@ func TestWhatAHumanIsAsked(t *testing.T) {
 	}
 }
 
+// Secure Boot images lost lockdown=confidentiality with 1.14, and the notes of 1.15 say it again.
+func TestLockdownIsAskedOnce(t *testing.T) {
+	secure := controlPlane(t)
+	secure.SecureBoot = ptr(true)
+
+	for from, want := range map[string]string{oldTalos: "", "v1.13.4": "talos-1.14/lockdown"} {
+		var got []string
+
+		for _, id := range ids(releases.Before(releases.Talos, from, newTalos, nil, []releases.Machine{secure}).Acknowledge) {
+			if strings.HasSuffix(id, "/lockdown") {
+				got = append(got, id)
+			}
+		}
+
+		if strings.Join(got, ",") != want {
+			t.Errorf("from %s: got %v, want %q", from, got, want)
+		}
+	}
+}
+
+// What mends itself is said, and holds nothing up.
+func TestANoteStandsInTheWayOfNothing(t *testing.T) {
+	const imageGC = "talos-1.15/image-gc"
+
+	own := controlPlane(t, doc+"KubeletConfig\nconfig:\n  imageGCHighThresholdPercent: 85\n")
+
+	for _, tt := range []struct {
+		name         string
+		machine      releases.Machine
+		acknowledged []string
+		want         string
+	}{
+		{"by default", controlPlane(t), []string{"talos-1.15/ipvs"}, imageGC},
+		{"thresholds of its own", own, []string{"talos-1.15/ipvs"}, ""},
+		{"acknowledged when it was asked", controlPlane(t), []string{"talos-1.15/ipvs", imageGC}, ""},
+	} {
+		got := releases.Before(releases.Talos, oldTalos, newTalos, tt.acknowledged, []releases.Machine{tt.machine})
+		if strings.Join(ids(got.Notes), ",") != tt.want || !got.Clear() {
+			t.Errorf("%s: got %+v", tt.name, got)
+		}
+	}
+}
+
+func TestWhoMountsEtcKubernetes(t *testing.T) {
+	mounts := func(paths ...string) []releases.HostPath {
+		out := make([]releases.HostPath, 0, len(paths))
+		for _, p := range paths {
+			out = append(out, releases.HostPath{Workload: "a/" + strings.Trim(p, "/"), Path: p})
+		}
+
+		return out
+	}
+
+	for _, tt := range []struct {
+		name      string
+		enforcing *bool
+		paths     []releases.HostPath
+		asked     bool
+		names     string
+	}{
+		{"nothing mounts it", ptr(true), mounts("/var/lib", "/etc/kubernetes-other", "/etc/cni"), false, ""},
+		{"no workload mounts anything", ptr(true), mounts(), false, ""},
+		{"it is mounted", ptr(true), mounts("/var/lib", "/etc/kubernetes"), true, "a/etc/kubernetes (/etc/kubernetes)"},
+		{"something in it is", ptr(true), mounts("/etc/kubernetes/kubelet.conf"), true, "kubelet.conf"},
+		{"the directory it is in is", ptr(true), mounts("/etc/"), true, "a/etc (/etc)"},
+		{"all of the node is", ptr(true), mounts("/"), true, "a/ (/)"},
+		{"many do", ptr(true), mounts("/etc/kubernetes/1", "/etc/kubernetes/2", "/etc/kubernetes/3", "/etc/kubernetes/4",
+			"/etc/kubernetes/5", "/etc/kubernetes/6", "/etc/kubernetes/7"), true, ", 2 more. "},
+		{"SELinux does not enforce", ptr(false), mounts("/etc/kubernetes"), false, ""},
+		{"SELinux does not enforce, and the workloads were not read", ptr(false), nil, false, ""},
+		{"the workloads were not read", ptr(true), nil, true, ""},
+		{"SELinux was not read, and it is mounted", nil, mounts("/etc/kubernetes"), true, ""},
+		{"SELinux was not read, and nothing mounts it", nil, mounts("/var"), false, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := controlPlane(t)
+			m.SELinuxEnforcing, m.HostPaths = tt.enforcing, tt.paths
+
+			got := releases.Before(releases.Talos, oldTalos, newTalos, nil, []releases.Machine{m}).Acknowledge
+
+			at := slices.IndexFunc(got, func(i releases.Item) bool { return i.ID == releases.EtcKubernetes })
+			if (at >= 0) != tt.asked {
+				t.Fatalf("got %v", got)
+			}
+
+			if at >= 0 && !strings.Contains(got[at].Message, tt.names) {
+				t.Fatalf("got %q, want it to name %q", got[at].Message, tt.names)
+			}
+		})
+	}
+}
+
 func TestWhatAKubernetesUpgradeFinds(t *testing.T) {
 	pod := doc + "KubeStaticPodConfig\nname: a\npod:\n  apiVersion: v1\n  kind: Pod\n  metadata: {name: a, annotations: {secret: b}}\n" +
 		"  spec:\n    containers:\n      - name: a\n        image: b\n        %s\n"
@@ -226,7 +318,7 @@ func TestWhatWasNotReadIsNotFine(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 
-	for _, id := range []string{"talos-1.15/lockdown", "talos-1.15/etc-kubernetes", "talos-1.15/api-access"} {
+	for _, id := range []string{"talos-1.15/etc-kubernetes", "talos-1.15/api-access"} {
 		if !slices.Contains(ids(got.Acknowledge), id) {
 			t.Errorf("%s is not asked", id)
 		}

@@ -232,6 +232,11 @@ func (w *world) atRest(readiness *talosv1alpha1.Readiness) {
 		tc.Status.Operation = nil
 		tc.Status.Readiness = readiness
 		tc.Status.Conditions = nil
+		tc.Status.Versions = nil
+
+		if tc.Spec.Versions != nil {
+			tc.Status.Versions = &talosv1alpha1.VersionsStatus{Talos: tc.Spec.Versions.Talos, Kubernetes: tc.Spec.Versions.Kubernetes}
+		}
 
 		for _, c := range []string{
 			talosv1alpha1.ConditionHealthy, talosv1alpha1.ConditionVersionsReachable, talosv1alpha1.ConditionTalosUpToDate,
@@ -473,6 +478,7 @@ func TestFromTheRecordToTheContract(t *testing.T) {
 	w.atRest(&talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{
 		Minor: "v1.15", State: talosv1alpha1.ReadinessAcknowledge,
 		Acknowledge: []talosv1alpha1.ReadinessItem{item("talos-1.15/api-access")},
+		Notes:       []talosv1alpha1.ReadinessItem{item("talos-1.15/image-gc")},
 	}})
 	w.pass()
 
@@ -481,6 +487,11 @@ func TestFromTheRecordToTheContract(t *testing.T) {
 
 	if err != nil || !strings.Contains(proposed, "talos: v1.15.0") || !strings.Contains(proposed, "# acknowledged:") ||
 		!strings.Contains(proposed, "talos-1.15/api-access") || !strings.Contains(minor.Body, releases.Do("talos-1.15/api-access")) {
+		t.Fatalf("the file is:\n%s\nand the pull request:\n%s", proposed, minor.Body)
+	}
+
+	// What is only good to know is said, and is nothing to uncomment.
+	if strings.Contains(proposed, "image-gc") || !strings.Contains(minor.Body, releases.Do("talos-1.15/image-gc")) {
 		t.Fatalf("the file is:\n%s\nand the pull request:\n%s", proposed, minor.Body)
 	}
 
@@ -562,14 +573,15 @@ func TestTheRecordOfAnEmptyCluster(t *testing.T) {
 	}
 }
 
-func ready(minor string) *talosv1alpha1.Readiness {
-	return &talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{Minor: minor, State: talosv1alpha1.ReadinessReady}}
+// ready is a cluster that the next minor of Talos asks nothing of.
+func ready() *talosv1alpha1.Readiness {
+	return &talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{Minor: "v1.15", State: talosv1alpha1.ReadinessReady}}
 }
 
 func TestAPatchTakesThePlaceOfAMinor(t *testing.T) {
 	w := newWorld(t, written)
 	w.release("v1.15.0")
-	w.atRest(ready("v1.15"))
+	w.atRest(ready())
 	w.pass()
 
 	minor := w.one("Upgrade Talos to v1.15.0")
@@ -583,13 +595,35 @@ func TestAPatchTakesThePlaceOfAMinor(t *testing.T) {
 	}
 
 	w.merge(patch)
-	w.atRest(ready("v1.15"))
+	w.atRest(ready())
 	w.pass()
 
 	// It comes back: the proposer closed it, and nobody said no.
 	if again := w.one("Upgrade Talos to v1.15.0"); again.Number == minor.Number {
 		t.Fatal("the old one is open again")
 	}
+}
+
+// TestAPatchWaitsForNoTime has a wait set, which is for minors alone.
+func TestAPatchWaitsForNoTime(t *testing.T) {
+	w := newWorld(t, written)
+	w.proposer(func(tp *talosv1alpha1.TalosProposer) {
+		tp.Spec.Propose.Talos.MinimumAge = &metav1.Duration{Duration: 72 * time.Hour}
+		tp.Spec.Propose.Kubernetes.MinimumAge = &metav1.Duration{Duration: 72 * time.Hour}
+	})
+	w.release("v1.14.9", "v1.15.0")
+	w.atRest(ready())
+	w.pass()
+
+	w.merge(w.one("Upgrade Talos to v1.14.9"))
+	w.source.Latest["1.37"] = "1.37.9"
+	w.atRest(ready())
+	w.pass()
+
+	w.merge(w.one("Upgrade Kubernetes to 1.37.9"))
+	w.atRest(ready())
+	w.pass()
+	w.none("not before ")
 }
 
 func TestClosingIsANo(t *testing.T) {
@@ -649,7 +683,10 @@ func TestWhatItWaitsFor(t *testing.T) {
 		change  func(w *world)
 		waiting string
 	}{
-		"a release that is new": {func(w *world) {
+		"a minor that is new": {func(w *world) {
+			w.source.Talos = []string{"v1.14.2"}
+			w.release("v1.15.0")
+			w.atRest(ready())
 			w.proposer(func(tp *talosv1alpha1.TalosProposer) {
 				tp.Spec.Propose.Talos.MinimumAge = &metav1.Duration{Duration: 72 * time.Hour}
 			})
@@ -704,6 +741,66 @@ func TestWhatItWaitsFor(t *testing.T) {
 			w.release("v1.14.9")
 			tc.change(w)
 			w.pass()
+			w.none(tc.waiting)
+		})
+	}
+}
+
+// TestWhatRunsDecides has the repository, and everything the operator looks after, one step ahead of
+// what is lowest in the cluster: a node nobody upgrades. What the repository's versions allow is
+// then not what the cluster can run.
+func TestWhatRunsDecides(t *testing.T) {
+	const ahead = "v1.15.0"
+
+	minor := func(w *world) {
+		w.source.Talos = []string{ahead}
+		w.source.Latest["1.38"] = "1.38.0"
+		w.release(ahead)
+	}
+
+	for title, tc := range map[string]struct {
+		talos, kubernetes string
+		running           *talosv1alpha1.VersionsStatus
+		change            func(w *world)
+		waiting           string // empty when the upgrade is proposed
+		title             string
+	}{
+		"Kubernetes, on a Talos that runs it": {
+			ahead, "1.37.1", &talosv1alpha1.VersionsStatus{Talos: ahead, Kubernetes: "1.37.1"}, minor, "", "Upgrade Kubernetes to 1.38.0",
+		},
+		"Kubernetes, with a node on an older Talos": {
+			ahead, "1.37.1", &talosv1alpha1.VersionsStatus{Talos: "v1.14.2", Kubernetes: "1.37.1"}, minor,
+			"a node of the cluster runs Talos v1.14.2: Talos v1.14.2 does not run Kubernetes 1.38.0", "",
+		},
+		"Kubernetes, with a node that was not read": {
+			ahead, "1.37.1", &talosv1alpha1.VersionsStatus{Kubernetes: "1.37.1"}, minor, "were not all read", "",
+		},
+		"Talos, with a kubelet it does not run": {
+			"v1.14.2", "1.37.1", &talosv1alpha1.VersionsStatus{Talos: "v1.14.2", Kubernetes: "1.32.0"},
+			func(w *world) { w.release(ahead) }, "Talos v1.15.0 does not support Kubernetes 1.32.0, which the cluster runs", "",
+		},
+		"Talos, with nothing known of what runs": {
+			"v1.14.2", "1.37.1", nil, func(w *world) { w.release("v1.14.9") }, "were not all read", "",
+		},
+	} {
+		t.Run(title, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t, strings.NewReplacer("v1.14.2", tc.talos, "1.37.1", tc.kubernetes).Replace(written))
+			tc.change(w)
+
+			readiness := ready()
+			readiness.Kubernetes = &talosv1alpha1.ReleaseReadiness{Minor: "1.38", State: talosv1alpha1.ReadinessReady}
+			w.atRest(readiness)
+			w.cluster(func(c *talosv1alpha1.TalosCluster) { c.Status.Versions = tc.running })
+			w.pass()
+
+			if tc.waiting == "" {
+				w.one(tc.title)
+
+				return
+			}
+
 			w.none(tc.waiting)
 		})
 	}
