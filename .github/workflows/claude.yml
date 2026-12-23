@@ -7,9 +7,10 @@
 #
 # It answers the requests Jensbot posts: on the pull request it opens when a
 # check fails on the default branch, on a dependency update whose checks
-# fail, and on an update a rule holds for review, and Jensbot's requests to
-# try again when the fix still fails. Claude reads the failing run, pushes a
-# fix to the pull request's branch, and CI runs again on it.
+# fail, on an update a rule holds for review, and on the pull request of a
+# task the policy schedules, and Jensbot's requests to try again when checks
+# still fail. Claude reads the failing run, or does the task, pushes to the
+# pull request's branch, and CI runs again on it.
 #
 # Claude pushes and comments as the fixer App, jarensaa-fixer[bot], with a token
 # for this repository alone that Jensbot makes right before each request,
