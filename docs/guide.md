@@ -383,6 +383,8 @@ status:
 | `AcknowledgementRequired` | Nothing is wrong. `acknowledge` lists what the operator cannot tell and you have to look at. |
 | `Ready` | Nothing stands in the way. |
 
+Whether IPVS is in use, for example, the operator reads from the nodes, and refuses the upgrade to 1.15 where its kernel modules would be missing (`talos-1.15/ipvs-in-use`). It asks you (`talos-1.15/ipvs`) only about pods that could use IPVS in a network of their own, and names them.
+
 `notes` lists what will be different and needs nothing from you. No upgrade waits for it.
 
 When you have looked at an entry of `acknowledge`, add its name to the spec, with the version or before it:

@@ -154,10 +154,17 @@ var talosRecords = []Record{
 			Layer: module("ip_vs") + "---\n" + module("ip_vs_rr") + "---\n" + module("ip_vs_wrr") + "---\n" + module("ip_vs_sh"),
 		},
 		{
-			Section: "Kernel", Verdict: Acknowledge, ID: "talos-1.15/ipvs",
-			Why: "A load balancer or a CNI in the cluster may use IPVS, and so may a kube-proxy the operator does not see the config of.",
-			Do: "the kernel no longer has IPVS built in: make sure that nothing in the cluster uses it (kube-proxy in IPVS mode, kube-router, " +
-				"kube-vip, keepalived), or load ip_vs and its schedulers with KernelModuleConfig documents",
+			Section: "Kernel", Verdict: Check, ID: IPVSInUse,
+			Why: "A load balancer or a CNI may use IPVS, and so may a kube-proxy the operator does not see the config of. The kernel lists the " +
+				"services on a node's own network (/proc/net/ip_vs).",
+			Do: "the kernel no longer has IPVS built in: add a KernelModuleConfig for each of these modules, or stop using IPVS", Applies: ipvsInUse,
+		},
+		{
+			Section: "Kernel", Verdict: Acknowledge, ID: IPVS,
+			Why: "A pod with a network of its own may use IPVS there, and no node lists it. Only a pod that is privileged or has NET_ADMIN can.",
+			Do: "the kernel no longer has IPVS built in: make sure that no workload uses it in a network of its own, as keepalived may, " +
+				"or load ip_vs and its schedulers with KernelModuleConfig documents",
+			Applies: ipvsUnseen,
 		},
 		{
 			Section: "Kernel", Verdict: Handled, Test: "TestLockdownIsAskedOnce",

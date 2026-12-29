@@ -39,7 +39,7 @@ func controlPlane(t *testing.T, patches ...string) releases.Machine {
 
 	return releases.Machine{
 		Name: "cp-1", ControlPlane: true, Config: talostest.Generate(t, talostest.Input(t, patches...)),
-		SecureBoot: ptr(false), SELinuxEnforcing: ptr(false),
+		SecureBoot: ptr(false), SELinuxEnforcing: ptr(false), IPVS: []releases.IPVSUse{},
 	}
 }
 
@@ -49,7 +49,10 @@ func worker(t *testing.T, patches ...string) releases.Machine {
 	in := talostest.Input(t, patches...)
 	in.Role = machine.TypeWorker
 
-	return releases.Machine{Name: "w-1", Config: talostest.Generate(t, in), SecureBoot: ptr(false), SELinuxEnforcing: ptr(false)}
+	return releases.Machine{
+		Name: "w-1", Config: talostest.Generate(t, in),
+		SecureBoot: ptr(false), SELinuxEnforcing: ptr(false), IPVS: []releases.IPVSUse{},
+	}
 }
 
 func ids(items []releases.Item) []string {
@@ -123,6 +126,78 @@ func TestWhatATalosUpgradeFinds(t *testing.T) {
 				t.Fatalf("the finding names %v", got.Findings[0].Machines)
 			}
 		})
+	}
+}
+
+// IPVS that is in use on any node is needed on all of them, with the schedulers its services have.
+func TestIPVSInUse(t *testing.T) {
+	const id = "talos-1.15/ipvs-in-use"
+
+	used := []releases.IPVSUse{{Machine: "cp-1", Schedulers: []string{"rr", "wlc"}}, {Machine: "cp-2", Schedulers: []string{"rr"}}}
+	module := func(name string) string { return doc + "KernelModuleConfig\nname: " + name + "\n" }
+
+	for _, tt := range []struct {
+		name          string
+		use           []releases.IPVSUse
+		patches       []string
+		found, unread bool
+		says          string
+	}{
+		{"nothing uses it", []releases.IPVSUse{}, nil, false, false, ""},
+		{"not every node was read", nil, nil, false, true, "not read"},
+		{"it is used", used, nil, true, false, "configured on cp-1, cp-2, and its config does not load ip_vs, ip_vs_rr, ip_vs_wlc."},
+		{"a scheduler is missing", used, []string{ipvsModule, module("ip_vs_rr")}, true, false, "does not load ip_vs_wlc."},
+		{"every module is loaded", used, []string{ipvsModule, module("ip_vs_rr"), module("ip_vs_wlc")}, false, false, ""},
+		{"the entry about kube-proxy says it", used, []string{ipvs}, false, false, ""},
+	} {
+		m := controlPlane(t, tt.patches...)
+		m.IPVS = tt.use
+
+		got := releases.Before(releases.Talos, oldTalos, newTalos, nil, []releases.Machine{m})
+		if slices.Contains(ids(got.Findings), id) != tt.found || slices.Contains(ids(got.Unknown), id) != tt.unread {
+			t.Errorf("%s: got %+v", tt.name, got)
+		}
+
+		for _, i := range slices.Concat(got.Findings, got.Unknown) {
+			if i.ID == id && !strings.Contains(i.Message, tt.says) {
+				t.Errorf("%s: got %q", tt.name, i.Message)
+			}
+		}
+	}
+
+	// A config that was not read does not answer it, unless nothing uses IPVS.
+	for _, use := range [][]releases.IPVSUse{{}, used} {
+		got := releases.Before(releases.Talos, oldTalos, newTalos, nil, []releases.Machine{{Name: "w-1", Unread: "no answer", IPVS: use}})
+		if slices.Contains(ids(got.Unknown), id) != (len(use) > 0) {
+			t.Errorf("%v: got %v", use, got.Unknown)
+		}
+	}
+}
+
+// A human is asked about IPVS only for workloads that could use it where no node shows it.
+func TestWhoMayUseIPVSUnseen(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		who     []string
+		patches []string
+		asked   bool
+		says    string
+	}{
+		{"nobody", []string{}, nil, false, ""},
+		{"not read", nil, nil, true, ""},
+		{"a workload", []string{"b/vpn", "a/balancer", "b/vpn"}, nil, true, "to themselves: a/balancer, b/vpn. "},
+		{"the module is loaded", []string{"a/balancer"}, []string{ipvsModule}, false, ""},
+		{"not read, and the module is loaded", nil, []string{ipvsModule}, false, ""},
+	} {
+		m := worker(t, tt.patches...)
+		m.NetAdmins = tt.who
+
+		got := releases.Before(releases.Talos, oldTalos, newTalos, nil, []releases.Machine{m}).Acknowledge
+
+		at := slices.IndexFunc(got, func(i releases.Item) bool { return i.ID == "talos-1.15/ipvs" })
+		if at >= 0 != tt.asked || tt.asked && !strings.Contains(got[at].Message, tt.says) {
+			t.Errorf("%s: got %v", tt.name, got)
+		}
 	}
 }
 

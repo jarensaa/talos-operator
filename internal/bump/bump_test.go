@@ -484,10 +484,12 @@ func TestReleaseCandidatesAreForWhoTracksThem(t *testing.T) {
 	source.Installers[schematic+" v1.15.0-rc.1"] = true
 
 	stable := cluster("my-cluster", "v1.14.2", "1.37.1")
-	tracking := strings.Replace(stable, "  versions:\n", "  versions:\n    channel: Candidate\n", 1)
+	// Its kubelets reserve something and say nothing of memory, which 1.15 asks a human about.
+	tracking := strings.Replace(stable, "  versions:\n", "  versions:\n    channel: Candidate\n", 1) +
+		"  config:\n  - inline: |\n      apiVersion: v1alpha1\n      kind: KubeletConfig\n      config:\n        systemReserved: {cpu: 100m}\n"
 
 	opts := func(content string) bump.Options {
-		return bump.Options{Paths: []string{repository(t, map[string]string{"cluster.yaml": content})}, Source: source}
+		return bump.Options{Paths: []string{repository(t, map[string]string{"cluster.yaml": content, "machines.yaml": machines})}, Source: source}
 	}
 
 	if got := step(t, run(t, opts(strings.Replace(stable, "v1.14.2", "v1.14.1", 1)))); got != "Talos v1.14.1 to v1.14.2" {
@@ -509,7 +511,7 @@ func TestReleaseCandidatesAreForWhoTracksThem(t *testing.T) {
 		asked = append(asked, f.Acknowledge)
 	}
 
-	if strings.Join(asked, " ") != "talos-1.15/ipvs" || len(next.Outcomes[0].Problems) != 0 {
+	if strings.Join(asked, " ") != "talos-1.15/system-reserved" || len(next.Outcomes[0].Problems) != 0 {
 		t.Fatalf("to acknowledge %q, problems %q", asked, next.Outcomes[0].Problems)
 	}
 

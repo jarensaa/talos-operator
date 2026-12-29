@@ -123,6 +123,19 @@ type Machine struct {
 	// HostPaths is what the workloads of the cluster mount of a node's file system; nil when it was
 	// not read. A workload may come to any node, so it is the same for every machine.
 	HostPaths []HostPath
+	// IPVS is which nodes of the cluster have IPVS services on their own network; empty when none
+	// has, nil when not all of them were read. A service may move to any node, so it is the same for
+	// every machine.
+	IPVS []IPVSUse
+	// NetAdmins are the workloads that may use IPVS in a network of their own, where the nodes do not
+	// show it: namespace and name, nil when they were not read. The same for every machine too.
+	NetAdmins []string
+}
+
+// IPVSUse is a machine with IPVS services on its own network, and their schedulers.
+type IPVSUse struct {
+	Machine    string
+	Schedulers []string
 }
 
 // HostPath is a directory or file of a node that a workload mounts.

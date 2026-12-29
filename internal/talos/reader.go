@@ -91,8 +91,12 @@ type Reader interface {
 	// Security reports what node enforces.
 	Security(ctx context.Context, node netip.Addr) (Security, error)
 	// SecureBootDB returns what node's firmware trusts to boot: the certificates and image hashes
-	// in its signature database. It is read from the one file of a node the operator may read.
+	// in its signature database. It is one of the two files of a node the operator may read.
 	SecureBootDB(ctx context.Context, node netip.Addr) (SecureBootDB, error)
+	// IPVSSchedulers returns the schedulers of the IPVS services configured on node's own network,
+	// each once: empty when there is no service, and never nil without an error. It is read from the
+	// other file.
+	IPVSSchedulers(ctx context.Context, node netip.Addr) ([]string, error)
 	// Logs returns the end of the log of one of node's Talos services: its last lines (all it
 	// keeps when lines is negative), without Talos's records of reads it answered, and of those
 	// the last 128 KiB.
