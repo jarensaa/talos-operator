@@ -55,7 +55,7 @@ tasks:
 
       If there is more than one, do the oldest Talos release first, and Kubernetes after Talos. Finish one before you begin the next, and say what is left: the next run takes it.
 
-      For notes to review, read each section upstream, give it a verdict in internal/releases, and write the code and tests its verdict needs. Record it as reviewed (`python3 hack/notes/notes.py talos <tag> --reviewed`, or `kubernetes <minor>`) only after that. A new Talos minor needs this for all of its notes, and also the machinery and go-kubernetes modules, MaxSupportedTalosMinor, the classes of new document kinds, the migration to its contract, and the docs that name versions. For a new major, push only what is safe without a decision, keep the operator refusing it, and propose in your comment how to support it.
+      For notes to review, read what upstream says in each section (`python3 hack/notes/notes.py talos <tag> --text`, or `kubernetes <minor> --text`, prints the sections to review), give it a verdict in internal/releases, and write the code and tests its verdict needs. Record it as reviewed (`python3 hack/notes/notes.py talos <tag> --reviewed`, or `kubernetes <minor>`) only after that. A new Talos minor needs this for all of its notes, and also the machinery and go-kubernetes modules, MaxSupportedTalosMinor, the classes of new document kinds, the migration to its contract, and the docs that name versions. For a new major, push only what is safe without a decision, keep the operator refusing it, and propose in your comment how to support it.
 
       Never weaken or skip a test, and never drop a supported release. If you cannot finish, push what is complete and say what is missing.
 

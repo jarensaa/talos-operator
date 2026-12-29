@@ -9,6 +9,7 @@ and leaves the second as it is, so a section that is new or says something else 
   notes.py kubernetes 1.38           ... of Kubernetes 1.38, from its "Urgent Upgrade Notes"
   notes.py check                     do it for the newest release of every outline and of the
                                      minors after them, and say in Markdown what is to review
+  --text                             print what upstream says in every section to review
   --reviewed                         record that the text as it is now was reviewed
 
 It only reads what is public, over HTTPS.
@@ -52,7 +53,7 @@ def talos(tag):
     if raw is None:
         return None
     notes = tomllib.loads(raw)["notes"]
-    return [{"section": n["title"].strip(), "sha256": digest(n["description"])} for n in notes.values()]
+    return [{"section": n["title"].strip(), "sha256": digest(n["description"]), "text": n["description"]} for n in notes.values()]
 
 
 def kubernetes(minor):
@@ -77,7 +78,7 @@ def urgent(raw, minor):
         if not pulls:
             sys.exit(f"an urgent note of Kubernetes {minor} names no pull request: {entry[:80]!r}")
         title = " ".join(re.sub(r"ACTION REQUIRED:?|\[Action Required\]", "", entry).replace("`", "").split())
-        sections.append({"section": "#" + pulls[-1], "title": title[:100], "sha256": digest(entry)})
+        sections.append({"section": "#" + pulls[-1], "title": title[:100], "sha256": digest(entry), "text": entry})
     return sections
 
 
@@ -93,9 +94,18 @@ def update(product, minor, source, sections, reviewed):
         known = {s["section"]: s for s in json.loads(file.read_text())["sections"]}
     for s in sections:
         s["reviewed"] = s["sha256"] if reviewed else known.get(s["section"], {}).get("reviewed", "")
+    # The outline holds hashes only: the text is upstream's.
+    outline = [{key: value for key, value in s.items() if key != "text"} for s in sections]
     file.write_text(json.dumps(
-        {"product": product, "minor": minor, "source": source, "sections": sections}, indent=2, ensure_ascii=False) + "\n")
+        {"product": product, "minor": minor, "source": source, "sections": outline}, indent=2, ensure_ascii=False) + "\n")
     return [s for s in sections if s["reviewed"] != s["sha256"]]
+
+
+def show(section):
+    """What upstream says in a section, as a block that nothing in it can end."""
+    text = section["text"].strip()
+    fence = "`" * max(3, 1 + max(map(len, re.findall(r"`+", text)), default=0))
+    print(f"\n{fence}\n{text}\n{fence}\n")
 
 
 def newest_talos():
@@ -113,7 +123,7 @@ def newest_talos():
     return {minor: tag for minor, (_, tag) in newest.items()}
 
 
-def check():
+def check(text):
     todo = []
     have = {"talos": [], "kubernetes": []}
     for file in sorted(OUTLINES.glob("*.json")):
@@ -146,6 +156,8 @@ def check():
         for s in sections:
             state = "changed since it was reviewed" if s["reviewed"] else "new"
             print(f"- [ ] {s['section']} {s.get('title', '')}".rstrip() + f" ({state})")
+            if text:
+                show(s)
         print()
 
 
@@ -153,11 +165,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("product", choices=["talos", "kubernetes", "check"])
     parser.add_argument("release", nargs="?")
-    parser.add_argument("--reviewed", action="store_true")
+    what = parser.add_mutually_exclusive_group()
+    what.add_argument("--reviewed", action="store_true")
+    what.add_argument("--text", action="store_true")
     args = parser.parse_args()
 
     if args.product == "check":
-        return check()
+        if args.reviewed:
+            parser.error("--reviewed needs the release that was reviewed")
+        return check(args.text)
     if not args.release:
         parser.error("which release?")
 
@@ -167,6 +183,8 @@ def main():
         sys.exit(f"there are no notes of {args.product} {args.release}")
     for s in update(args.product, minor, args.release, sections, args.reviewed):
         print(f"unreviewed: {s['section']} {s.get('title', '')}")
+        if args.text:
+            show(s)
 
 
 if __name__ == "__main__":

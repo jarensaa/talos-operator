@@ -1518,7 +1518,7 @@ One record for every Talos and every Kubernetes minor the operator upgrades to, 
 | `Unlisted` | Found by reading the code, and in no section of the notes | |
 
 - **A test holds the range to the records.** `internal/releases/outlines` has the headings of every release's notes with a hash of what is under each. A supported minor without a record, a section no entry names, and an entry whose section is gone fail the build. That is what turns "raise the constant" into "do the review".
-- **`hack/notes/notes.py`** writes the outlines from the notes upstream publishes. `notes.py check` says which sections are new or were changed since they were reviewed, with their text.
+- **`hack/notes/notes.py`** writes the outlines from the notes upstream publishes. `notes.py check` says which sections are new or were changed since they were reviewed. With `--text` it prints what upstream says in them, which is how the weekly task of §15.6 reads them: its fixer may run this script and fetch nothing by itself.
 - **What an entry looks at** is Go too: the config a node runs, whether it has Secure Boot on, whether SELinux enforces, what the workloads mount of it. It answers yes, no or "not known".
 - **An upgrade over more than one minor** asks for the entries of every minor it passes.
 - **It is not a second compatibility matrix.** §7.5 says the operator keeps no rules of its own beside machinery's and go-kubernetes's, and that stays so for what those know. A record holds only what they do not say. An entry they come to cover is deleted.
