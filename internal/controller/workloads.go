@@ -33,68 +33,152 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/jarensaa/talos-operator/internal/releases"
+	"github.com/jarensaa/talos-operator/internal/talos"
 )
 
-// What the workloads of the cluster mount of a node's file system, for the one entry of the
-// release records that depends on it (docs/scope.md §15.3).
+// What the workloads of the cluster have of the nodes, and what the nodes balance with IPVS, for the
+// entries of the release records that depend on it (docs/scope.md §15.3).
 // +kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=list
 
 const (
-	// mountsInterval is how long what the workloads mount is taken to be so. Listing every pod is
+	// workloadsInterval is how long what the workloads have is taken to be so. Listing every pod is
 	// too much for every pass of a cluster at rest.
-	mountsInterval = 10 * time.Minute
+	workloadsInterval = 10 * time.Minute
 	// podPage is how many pods are read at a time.
 	podPage = 500
 )
 
-type mountCache struct {
-	mu    sync.Mutex
-	at    time.Time
-	paths []releases.HostPath
+type workloadCache struct {
+	mu   sync.Mutex
+	at   time.Time
+	have *workloadAccess
 }
 
-// beforeTalos is what stands before a Talos upgrade. The workloads are only listed when the answer
-// depends on them: while a machine enforces SELinux, and nobody acknowledged the entry.
-func (r *TalosClusterReconciler) beforeTalos(ctx context.Context, from, to string, acknowledged []string,
+// workloadAccess is what the workloads have of the nodes. Neither list is nil.
+type workloadAccess struct {
+	// paths is what they mount.
+	paths []releases.HostPath
+	// netAdmins are those that may configure a network of their own.
+	netAdmins []string
+}
+
+func (a *workloadAccess) add(workload string, pod *corev1.PodSpec) {
+	for _, v := range pod.Volumes {
+		if v.HostPath != nil {
+			a.paths = append(a.paths, releases.HostPath{Workload: workload, Path: v.HostPath.Path})
+		}
+	}
+
+	if !pod.HostNetwork && configuresNetwork(pod) {
+		a.netAdmins = append(a.netAdmins, workload)
+	}
+}
+
+// configuresNetwork reports whether a container of a pod may configure the pod's network.
+func configuresNetwork(pod *corev1.PodSpec) bool {
+	may := func(s *corev1.SecurityContext) bool {
+		if s == nil {
+			return false
+		}
+
+		return s.Privileged != nil && *s.Privileged || s.Capabilities != nil &&
+			slices.ContainsFunc(s.Capabilities.Add, func(c corev1.Capability) bool {
+				name := strings.TrimPrefix(strings.ToUpper(string(c)), "CAP_")
+
+				return name == "NET_ADMIN" || name == "ALL"
+			})
+	}
+	container := func(c corev1.Container) bool { return may(c.SecurityContext) }
+
+	return slices.ContainsFunc(pod.Containers, container) || slices.ContainsFunc(pod.InitContainers, container) ||
+		slices.ContainsFunc(pod.EphemeralContainers, func(c corev1.EphemeralContainer) bool { return may(c.SecurityContext) })
+}
+
+// beforeTalos is what stands before a Talos upgrade. What is not read in every pass is only read
+// when the answer depends on it: the nodes' IPVS services while a release on the way asks about them,
+// the workloads while an entry about them would be asked and nobody acknowledged it. What was not
+// read stays unknown: then the upgrade waits, or a human is asked as if it applied.
+func (r *TalosClusterReconciler) beforeTalos(ctx context.Context, reader talos.Reader, f *fleet, from, to string, acknowledged []string,
 	machines []releases.Machine,
 ) releases.Preflight {
 	found := releases.Before(releases.Talos, from, to, acknowledged, machines)
-	if !slices.ContainsFunc(found.Acknowledge, func(i releases.Item) bool { return i.ID == releases.EtcKubernetes }) {
+	asks := func(items []releases.Item, ids ...string) bool {
+		return slices.ContainsFunc(items, func(i releases.Item) bool { return slices.Contains(ids, i.ID) })
+	}
+
+	readNodes, readWorkloads := asks(found.Unknown, releases.IPVSInUse), asks(found.Acknowledge, releases.EtcKubernetes, releases.IPVS)
+	if !readNodes && !readWorkloads {
 		return found
 	}
 
-	paths, err := r.hostPaths(ctx)
-	if err != nil {
-		// Then a human is asked, as if something did mount it.
-		logf.FromContext(ctx).Error(err, "What the workloads mount of the nodes was not read")
-
-		return found
+	if readNodes {
+		use := f.ipvs(ctx, reader)
+		for i := range machines {
+			machines[i].IPVS = use
+		}
 	}
 
-	for i := range machines {
-		machines[i].HostPaths = paths
+	if readWorkloads {
+		if have, err := r.workloadAccess(ctx); err != nil {
+			logf.FromContext(ctx).Error(err, "What the workloads have of the nodes was not read")
+		} else {
+			for i := range machines {
+				machines[i].HostPaths, machines[i].NetAdmins = have.paths, have.netAdmins
+			}
+		}
 	}
 
 	return releases.Before(releases.Talos, from, to, acknowledged, machines)
 }
 
-// hostPaths is what the workloads mount of a node. It is never nil without an error.
-func (r *TalosClusterReconciler) hostPaths(ctx context.Context) ([]releases.HostPath, error) {
-	r.mounts.mu.Lock()
-	defer r.mounts.mu.Unlock()
-
-	if r.mounts.paths != nil && r.now().Sub(r.mounts.at) < mountsInterval {
-		return r.mounts.paths, nil
+// ipvs is which members have IPVS services, or nil when one of them was not read. Members are asked
+// once in a pass, and one that did not answer before is not asked.
+func (f *fleet) ipvs(ctx context.Context, reader talos.Reader) []releases.IPVSUse {
+	if f.ipvsAsked {
+		return f.ipvsUse
 	}
 
-	out := []releases.HostPath{}
-	add := func(workload string, volumes []corev1.Volume) {
-		for _, v := range volumes {
-			if v.HostPath != nil {
-				out = append(out, releases.HostPath{Workload: workload, Path: v.HostPath.Path})
-			}
+	f.ipvsAsked = true
+	use := []releases.IPVSUse{}
+
+	for i := range f.members {
+		tm := &f.members[i]
+
+		node := f.of(tm).node
+		if reader == nil || node == nil || len(node.activeConfig) == 0 {
+			return nil
+		}
+
+		var schedulers []string
+
+		if !newNodeReads(ctx, node.address).read("IPVS services", func(ctx context.Context) (err error) {
+			schedulers, err = reader.IPVSSchedulers(ctx, node.address)
+
+			return err
+		}) {
+			return nil
+		}
+
+		if len(schedulers) > 0 {
+			use = append(use, releases.IPVSUse{Machine: tm.Name, Schedulers: schedulers})
 		}
 	}
+
+	f.ipvsUse = use
+
+	return use
+}
+
+// workloadAccess lists the pods and CronJobs of the cluster, now and then.
+func (r *TalosClusterReconciler) workloadAccess(ctx context.Context) (*workloadAccess, error) {
+	r.workloads.mu.Lock()
+	defer r.workloads.mu.Unlock()
+
+	if r.workloads.have != nil && r.now().Sub(r.workloads.at) < workloadsInterval {
+		return r.workloads.have, nil
+	}
+
+	out := &workloadAccess{paths: []releases.HostPath{}, netAdmins: []string{}}
 
 	// Uncached: the manager only watches its own namespace, and workloads live in all of them.
 	for next := ""; ; {
@@ -105,7 +189,7 @@ func (r *TalosClusterReconciler) hostPaths(ctx context.Context) ([]releases.Host
 
 		for i := range pods.Items {
 			if pod := &pods.Items[i]; pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed {
-				add(workloadOf(pod), pod.Spec.Volumes)
+				out.add(workloadOf(pod), &pod.Spec)
 			}
 		}
 
@@ -121,10 +205,10 @@ func (r *TalosClusterReconciler) hostPaths(ctx context.Context) ([]releases.Host
 	}
 
 	for i := range jobs.Items {
-		add(jobs.Items[i].Namespace+"/"+jobs.Items[i].Name, jobs.Items[i].Spec.JobTemplate.Spec.Template.Spec.Volumes)
+		out.add(jobs.Items[i].Namespace+"/"+jobs.Items[i].Name, &jobs.Items[i].Spec.JobTemplate.Spec.Template.Spec)
 	}
 
-	r.mounts.at, r.mounts.paths = r.now(), out
+	r.workloads.at, r.workloads.have = r.now(), out
 
 	return out, nil
 }

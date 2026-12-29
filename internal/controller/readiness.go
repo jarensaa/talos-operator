@@ -70,6 +70,7 @@ func (f *fleet) releaseMachines(ctx context.Context, only []string) []releases.M
 			m.Unread = "the node did not answer"
 		default:
 			m.SecureBoot, m.SELinuxEnforcing = b.node.secureBoot, b.node.selinuxEnforcing
+			m.Volumes = volumePhases(tm.Status.Health)
 
 			cfg, err := talos.ParseMachineConfig(b.node.activeConfig)
 			if err != nil {
@@ -95,9 +96,24 @@ func (f *fleet) releaseMachines(ctx context.Context, only []string) []releases.M
 	return out
 }
 
+// volumePhases is the phase of every volume of a machine, or nil when not all are known: status
+// holds only what was read, and only so many.
+func volumePhases(health *talosv1alpha1.NodeHealth) map[string]string {
+	if health == nil || len(health.Volumes) == 0 || len(health.Volumes) >= maxHealthEntries {
+		return nil
+	}
+
+	out := make(map[string]string, len(health.Volumes))
+	for _, v := range health.Volumes {
+		out[v.Name] = v.Phase
+	}
+
+	return out
+}
+
 // releasePreflight is what stands before the Talos upgrade of the pending machines. Machines that
 // are to go the same way are asked about together.
-func (r *TalosClusterReconciler) releasePreflight(ctx context.Context, tc *talosv1alpha1.TalosCluster, f *fleet,
+func (r *TalosClusterReconciler) releasePreflight(ctx context.Context, tc *talosv1alpha1.TalosCluster, obs observation, f *fleet,
 	pending []string,
 ) plan.Release {
 	type way struct{ from, to string }
@@ -124,7 +140,7 @@ func (r *TalosClusterReconciler) releasePreflight(ctx context.Context, tc *talos
 	var out plan.Release
 
 	for _, w := range ways {
-		found := releaseBlocks(r.beforeTalos(ctx, w.from, w.to, acknowledged(tc), f.releaseMachines(ctx, names[w])))
+		found := releaseBlocks(r.beforeTalos(ctx, obs.reader, f, w.from, w.to, acknowledged(tc), f.releaseMachines(ctx, names[w])))
 		out.Problems = append(out.Problems, found.Problems...)
 		out.Unread = append(out.Unread, found.Unread...)
 
@@ -246,7 +262,7 @@ func (r *TalosClusterReconciler) reportReadiness(ctx context.Context, tc *talosv
 
 	if to := nextMinor(releases.Talos, current.Talos, asked.Talos); to != "" {
 		if ok, _ := talos.SupportsTalos(to); ok {
-			ready.Talos = readinessOf(minorOf(to), r.beforeTalos(ctx, current.Talos, to, asked.Acknowledged, machines))
+			ready.Talos = readinessOf(minorOf(to), r.beforeTalos(ctx, obs.reader, f, current.Talos, to, asked.Acknowledged, machines))
 		}
 	}
 

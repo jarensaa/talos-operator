@@ -192,6 +192,21 @@ func TestE2EObservers(t *testing.T) {
 	}
 }
 
+func checkIPVSList(ctx context.Context, t *testing.T, r Reader, node netip.Addr) {
+	t.Helper()
+
+	stream, err := r.(*machineryReader).client.Read(client.WithNode(ctx, node.String()), IPVSPath)
+	if err != nil {
+		t.Fatalf("%s: %v", IPVSPath, err)
+	}
+
+	defer stream.Close() //nolint:errcheck // a test's read
+
+	if _, err := ParseIPVSSchedulers(stream); err != nil {
+		t.Fatalf("%s: %v", IPVSPath, err)
+	}
+}
+
 func checkNodeObservers(ctx context.Context, t *testing.T, r Reader, node netip.Addr, wantType string) {
 	t.Helper()
 
@@ -222,6 +237,16 @@ func checkNodeObservers(ctx context.Context, t *testing.T, r Reader, node netip.
 	svcs, err := r.Services(ctx, node)
 	if err != nil || !slices.ContainsFunc(svcs, func(s ServiceStatus) bool { return s.ID == kubeletService && s.Running }) {
 		t.Fatalf("services: %+v err=%v", svcs, err)
+	}
+
+	// A kernel has the list or has no IPVS. The Talos the suite begins with has it built in, so the
+	// file has to be there, and be read as what it is: nothing in the cluster uses IPVS.
+	if schedulers, err := r.IPVSSchedulers(ctx, node); err != nil || len(schedulers) != 0 {
+		t.Fatalf("IPVS: %v err=%v", schedulers, err)
+	}
+
+	if strings.HasPrefix(os.Getenv("E2E_TALOS_VERSION"), "v1.14.") {
+		checkIPVSList(ctx, t, r, node)
 	}
 
 	if mt, err := r.MachineType(ctx, node); err != nil || mt != wantType {

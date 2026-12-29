@@ -160,6 +160,7 @@ func (r *TalosClusterReconciler) operate(ctx context.Context, tc *talosv1alpha1.
 	}
 
 	if tc.Status.Operation == nil {
+		r.reportBackupRecent(ctx, tc)
 		r.reportReadiness(ctx, tc, obs, f)
 	}
 
@@ -173,6 +174,7 @@ func forgetHandover(st *talosv1alpha1.TalosClusterStatus) {
 	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionConfigInSync)
 	// It is worked out only while the cluster is managed, and would otherwise be left looking current.
 	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionInstallerBootable)
+	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionBackupRecent)
 	meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionMigrationsPending)
 	st.Readiness = nil
 

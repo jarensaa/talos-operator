@@ -62,8 +62,12 @@ const (
 	ConditionVersionsReachable = "VersionsReachable"
 	// ConditionBackupRequired reports, while upgrades are enabled, whether both kinds of upgrade
 	// wait for a recent backup of etcd (docs/scope.md §8.5.4). It is about what the spec asks for:
-	// that no recent backup is known is said by RolloutBlocked, when an upgrade is due.
+	// whether there is one is said by BackupRecent.
 	ConditionBackupRequired = "BackupRequired"
+	// ConditionBackupRecent reports, while upgrades are enabled and one of them waits for a recent
+	// backup of etcd, whether an upgrade that started now would find one (docs/scope.md §8.5.4). It
+	// allows nothing: an upgrade asks again when it starts.
+	ConditionBackupRecent = "BackupRecent"
 	// ConditionBackupCurrent reports whether the backups of etcd the operator takes succeed: that
 	// the newest is no older than two intervals (docs/scope.md §8.5.4).
 	ConditionBackupCurrent = "BackupCurrent"

@@ -47,9 +47,9 @@ var readerMethods = []string{
 	"UnattendedInstallStatus", "Version",
 	// What Talos and etcd say about themselves, and the end of a node's logs: all read.
 	"Diagnostics", "Dmesg", "Links", "Logs", "TimeSynced", "Volumes",
-	// What a node's firmware says about Secure Boot: a resource, and the one file the allowlist
-	// lets MachineService.Read through for.
-	"Security", "SecureBootDB",
+	// What a node's firmware says about Secure Boot, and what its kernel balances with IPVS: a
+	// resource, and the two files the allowlist lets MachineService.Read through for.
+	"Security", "SecureBootDB", "IPVSSchedulers",
 }
 
 func TestReaderMethodSetIsReviewed(t *testing.T) {
@@ -90,6 +90,9 @@ func TestCheckReadOnly(t *testing.T) {
 		{"bootstrap", machineapi.MachineService_Bootstrap_FullMethodName, &machineapi.BootstrapRequest{}, false},
 		// Read reads any file of a node. The firmware's Secure Boot db is the one it may be asked for.
 		{"read the Secure Boot db", machineapi.MachineService_Read_FullMethodName, &machineapi.ReadRequest{Path: SecureBootDBPath}, true},
+		{"read the IPVS services", machineapi.MachineService_Read_FullMethodName, &machineapi.ReadRequest{Path: IPVSPath}, true},
+		{"read a path that only starts like the IPVS services", machineapi.MachineService_Read_FullMethodName,
+			&machineapi.ReadRequest{Path: IPVSPath + "/../../1/environ"}, false},
 		{"read another firmware variable", machineapi.MachineService_Read_FullMethodName,
 			&machineapi.ReadRequest{Path: "/sys/firmware/efi/efivars/PK-8be4df61-93ca-11d2-aa0d-00e098032b8c"}, false},
 		{"read a file that holds secrets", machineapi.MachineService_Read_FullMethodName,

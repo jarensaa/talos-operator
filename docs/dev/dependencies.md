@@ -1,11 +1,11 @@
 # Dependencies
 
-Pinned set, verified on 2026-10-09 by building and vetting a module that imports every package the operator plans to use (beads `talos-w3y.9`).
+Pinned set (machinery raised on 2026-12-29 and tested; the rest verified on 2026-10-09) by building and vetting a module that imports every package the operator plans to use (beads `talos-w3y.9`).
 
 | Module | Version | Why this version |
 |--------|---------|------------------|
 | Go toolchain | `go 1.26.5` | Minimum required by machinery v1.14.x and go-kubernetes v0.2.43. `GOTOOLCHAIN=auto` downloads it. |
-| `github.com/siderolabs/talos/pkg/machinery` | `v1.14.2` | Latest patch of the Talos minor the target clusters run. Its minor must be ≥ the newest Talos minor managed (docs/scope.md §4.3). |
+| `github.com/siderolabs/talos/pkg/machinery` | `v1.15.0` | The newest Talos minor supported, reviewed as its record says (docs/scope.md §15). While it is a release candidate, the operator upgrades to nothing newer of that minor. Its minor must be ≥ the newest Talos minor managed (docs/scope.md §4.3). |
 | `github.com/siderolabs/go-kubernetes` | `v0.2.43` | Upgrade path/checks, manifests, SSA. It requires machinery v1.14.2 itself. |
 | `sigs.k8s.io/controller-runtime` | `v0.25.2` | First line built on `k8s.io/*` v0.37 (v0.24.x is on v0.36). |
 | `k8s.io/api`, `apimachinery`, `client-go` | `v0.37.0` | Shared by machinery, go-kubernetes and controller-runtime. |

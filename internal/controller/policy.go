@@ -107,7 +107,7 @@ func (r *TalosClusterReconciler) gateClosed(ctx context.Context, gate talosv1alp
 // on, or returns "" when there is one, or none is asked for. As with a gate, everything that
 // keeps the time of the backup from being known is an answer: there is none.
 func (r *TalosClusterReconciler) noBackup(ctx context.Context, tc *talosv1alpha1.TalosCluster, of talosv1alpha1.OperationType) string {
-	if !needsBackup(tc, of) {
+	if !tc.Spec.Backup.RequiredFor(of) {
 		return ""
 	}
 
@@ -149,6 +149,32 @@ func (r *TalosClusterReconciler) noBackup(ctx context.Context, tc *talosv1alpha1
 	return plan.BackupProblem(taken, backup.MaxAge.Duration, r.now())
 }
 
+// upgrades are the operations that may wait for a recent backup of etcd.
+var upgrades = []talosv1alpha1.OperationType{talosv1alpha1.OperationTalosUpgrade, talosv1alpha1.OperationKubernetesUpgrade}
+
+// reportBackupRecent owns BackupRecent. It runs at rest, and says before anybody asks for an upgrade
+// what one would be told when it starts: whoever proposes one can wait for the backup first.
+func (r *TalosClusterReconciler) reportBackupRecent(ctx context.Context, tc *talosv1alpha1.TalosCluster) {
+	st, gen := &tc.Status, tc.Generation
+
+	at := slices.IndexFunc(upgrades, tc.Spec.Backup.RequiredFor)
+	if at < 0 || !tc.Spec.Management.MayUpgrade() {
+		meta.RemoveStatusCondition(&st.Conditions, talosv1alpha1.ConditionBackupRecent)
+
+		return
+	}
+
+	// What makes a backup recent is the same for both.
+	if why := r.noBackup(ctx, tc, upgrades[at]); why != "" {
+		setCondition(st, gen, talosv1alpha1.ConditionBackupRecent, metav1.ConditionFalse, talosv1alpha1.ReasonBackupNotRecent, why)
+
+		return
+	}
+
+	setCondition(st, gen, talosv1alpha1.ConditionBackupRecent, metav1.ConditionTrue, talosv1alpha1.ReasonSucceeded,
+		"the newest backup of etcd is recent enough for an upgrade to start")
+}
+
 // reportBackupRequired owns BackupRequired: an upgrade that starts whether or not there is a backup should
 // not come as a surprise to whoever enabled upgrades.
 func reportBackupRequired(tc *talosv1alpha1.TalosCluster) {
@@ -160,8 +186,8 @@ func reportBackupRequired(tc *talosv1alpha1.TalosCluster) {
 
 	var without []string
 
-	for _, of := range []talosv1alpha1.OperationType{talosv1alpha1.OperationTalosUpgrade, talosv1alpha1.OperationKubernetesUpgrade} {
-		if !needsBackup(tc, of) {
+	for _, of := range upgrades {
+		if !tc.Spec.Backup.RequiredFor(of) {
 			without = append(without, string(of))
 		}
 	}
@@ -175,10 +201,6 @@ func reportBackupRequired(tc *talosv1alpha1.TalosCluster) {
 
 	setCondition(&tc.Status, tc.Generation, talosv1alpha1.ConditionBackupRequired, metav1.ConditionTrue, talosv1alpha1.ReasonRequired,
 		"no upgrade starts unless the newest backup of etcd was taken within "+tc.Spec.Backup.MaxAge.Duration.String())
-}
-
-func needsBackup(tc *talosv1alpha1.TalosCluster, of talosv1alpha1.OperationType) bool {
-	return tc.Spec.Backup != nil && slices.Contains(tc.Spec.Backup.RequiredBefore, talosv1alpha1.BackedUpOperation(of))
 }
 
 // readNamed reads the object a user named for the operator to look at. It returns what the object

@@ -74,8 +74,9 @@ const (
 	MethodNodeHealth     = "NodeHealth"
 	MethodLogs           = "Logs"
 	// What is read of a node's firmware.
-	MethodSecurity     = "Security"
-	MethodSecureBootDB = "SecureBootDB"
+	MethodSecurity       = "Security"
+	MethodSecureBootDB   = "SecureBootDB"
+	MethodIPVSSchedulers = "IPVSSchedulers"
 )
 
 // Machine types as Talos reports them: talos.MachineTypeControlPlane and talos.MachineTypeWorker,
@@ -104,6 +105,7 @@ var methodReads = map[string]bool{
 	MethodEtcdStatus:              true,
 	MethodSecurity:                true,
 	MethodSecureBootDB:            true,
+	MethodIPVSSchedulers:          true,
 	MethodEtcdSnapshot:            true,
 	MethodHealthCheck:             true,
 	MethodKubernetesUpgradeChecks: true,
@@ -197,6 +199,8 @@ type Node struct {
 	// firmware trusts to boot.
 	SecureBoot   bool
 	SecureBootDB talos.SecureBootDB
+	// IPVS are the schedulers of the IPVS services on the node's own network.
+	IPVS []string
 	// Snapshot is what the node answers a request for a snapshot of etcd with.
 	Snapshot []byte
 	// SELinuxEnforcing is whether the node's kernel enforces the SELinux policy.
@@ -960,6 +964,16 @@ func (r *reader) SecureBootDB(ctx context.Context, node netip.Addr) (talos.Secur
 	}
 
 	return n.SecureBootDB, nil
+}
+
+// IPVSSchedulers implements talos.Reader.
+func (r *reader) IPVSSchedulers(ctx context.Context, node netip.Addr) ([]string, error) {
+	n, err := r.s.record(ctx, Call{Method: MethodIPVSSchedulers, Node: node})
+	if err != nil {
+		return nil, err
+	}
+
+	return append([]string{}, n.IPVS...), nil
 }
 
 // Logs implements talos.Reader.

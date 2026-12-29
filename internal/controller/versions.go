@@ -210,7 +210,7 @@ func (r *TalosClusterReconciler) available(ctx context.Context, tc *talosv1alpha
 }
 
 // newestPerMinor keeps, of the releases Image Factory lists, the newest of each minor that this
-// operator supports and that is not older than the release the cluster runs.
+// operator may upgrade to and that is not older than the release the cluster runs.
 func newestPerMinor(tags []string, running string) []string {
 	floor, err := version.ParseSemantic(running)
 	if err != nil {
@@ -225,7 +225,7 @@ func newestPerMinor(tags []string, running string) []string {
 			continue
 		}
 
-		if ok, _ := talos.SupportsTalos(tag); !ok {
+		if ok, _ := talos.ReviewedTalos(tag); !ok {
 			continue
 		}
 

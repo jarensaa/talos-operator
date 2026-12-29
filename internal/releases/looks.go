@@ -23,6 +23,8 @@ import (
 	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 )
 
 // What the entries ask of a machine. Each answers from what it was handed, says that it cannot
@@ -76,8 +78,14 @@ func secureBoot(m Machine) Answer {
 	return Answer{Applies: *m.SecureBoot}
 }
 
-// EtcKubernetes is the one entry that asks what the workloads of the cluster mount (Machine.HostPaths).
-const EtcKubernetes = "talos-1.15/etc-kubernetes"
+// The entries that ask what is not read in every pass: EtcKubernetes what the workloads of the
+// cluster mount (Machine.HostPaths), IPVSInUse what the nodes balance with IPVS (Machine.IPVS), and
+// IPVS which workloads may do so where no node shows it (Machine.NetAdmins).
+const (
+	EtcKubernetes = "talos-1.15/etc-kubernetes"
+	IPVSInUse     = "talos-1.15/ipvs-in-use"
+	IPVS          = "talos-1.15/ipvs"
+)
 
 // maxNamed bounds how many workloads an answer names.
 const maxNamed = 5
@@ -108,6 +116,12 @@ func etcKubernetes(m Machine) Answer {
 		return Answer{Unknown: true, Detail: "whether it enforces SELinux was not read"}
 	}
 
+	return yes("these mount it, or a directory it is in: %s", named(who))
+}
+
+// named lists workloads, each once, and only so many.
+func named(who []string) string {
+	who = slices.Clone(who)
 	slices.Sort(who)
 	who = slices.Compact(who)
 
@@ -115,7 +129,7 @@ func etcKubernetes(m Machine) Answer {
 		who = append(who[:maxNamed], fmt.Sprintf("%d more", more))
 	}
 
-	return yes("these mount it, or a directory it is in: %s", strings.Join(who, ", "))
+	return strings.Join(who, ", ")
 }
 
 // within reports whether a clean, absolute path is a directory or in it.
@@ -187,6 +201,64 @@ var serviceConfigSize = inConfig(func(cfg config.Config, _ Machine) Answer {
 
 	return yes("the files of its ExtensionServiceConfigs are larger than 1 MiB together")
 })
+
+// pendingTPMVolumes: a volume with a key in the TPM is still to be provisioned. Before 1.15 Talos
+// only warns of it, and from then on starts neither the container runtime nor the kubelet until it
+// is there (T/internal/app/machined/pkg/controllers/hardware/pcr_status.go, pendingTPMVolumes, and
+// .../system/services/cri.go in v1.15.0). STATE and EPHEMERAL are left out: a node runs with them.
+var pendingTPMVolumes = inConfig(func(cfg config.Config, m Machine) Answer {
+	volumes := tpmVolumes(cfg)
+	if len(volumes) == 0 {
+		return Answer{}
+	}
+
+	if m.Volumes == nil {
+		return Answer{Unknown: true, Detail: "it has volumes with a key in the TPM, and whether they are ready was not read"}
+	}
+
+	pending := slices.DeleteFunc(volumes, func(id string) bool {
+		return slices.Contains([]string{block.VolumePhaseReady.String(), block.VolumePhaseMissing.String(),
+			block.VolumePhaseClosed.String()}, m.Volumes[id])
+	})
+	if len(pending) == 0 {
+		return Answer{}
+	}
+
+	slices.Sort(pending)
+
+	return yes("these volumes have a key in the TPM and are not ready: %s", strings.Join(pending, ", "))
+})
+
+// tpmVolumes are the IDs of the volumes a config gives a key in the TPM, but for STATE and EPHEMERAL.
+func tpmVolumes(cfg config.Config) []string {
+	var ids []string
+
+	add := func(id string, encryption config.EncryptionConfig) {
+		if encryption != nil && slices.ContainsFunc(encryption.Keys(), func(k config.EncryptionKey) bool { return k.TPM() != nil }) {
+			ids = append(ids, id)
+		}
+	}
+
+	for _, v := range cfg.UserVolumeConfigs() {
+		add(constants.UserVolumePrefix+v.Name(), v.Encryption())
+	}
+
+	for _, v := range cfg.RawVolumeConfigs() {
+		add(constants.RawVolumePrefix+v.Name(), v.Encryption())
+	}
+
+	for _, v := range cfg.SwapVolumeConfigs() {
+		add(constants.SwapVolumePrefix+v.Name(), v.Encryption())
+	}
+
+	for _, name := range config.PromotableSystemVolumeNames {
+		if v, ok := cfg.Volumes().ByName(name); ok {
+			add(name, v.Encryption())
+		}
+	}
+
+	return ids
+}
 
 // criFile is the legacy form of a customization of containerd's config.
 const criFile = "20-customization.part"
@@ -290,12 +362,72 @@ var proxyWithoutIPVS = inConfig(func(cfg config.Config, _ Machine) Answer {
 		return Answer{}
 	}
 
-	if slices.ContainsFunc(cfg.KernelModuleConfigs(), func(c config.KernelModuleConfig) bool { return c.Name() == "ip_vs" }) {
+	if loads(cfg, ipvsModule) {
 		return Answer{}
 	}
 
 	return yes("its config has kube-proxy in IPVS mode, and none loads the kernel module ip_vs")
 })
+
+const ipvsModule = "ip_vs"
+
+// loads reports whether a config loads a kernel module.
+func loads(cfg config.Config, module string) bool {
+	return slices.ContainsFunc(cfg.KernelModuleConfigs(), func(c config.KernelModuleConfig) bool { return c.Name() == module })
+}
+
+// ipvsInUse: a node of the cluster has IPVS services, and the machine's config does not load the
+// modules they need. Every machine needs them: what configures a service may move to it.
+func ipvsInUse(m Machine) Answer {
+	// Then the entry about kube-proxy says so.
+	if proxyWithoutIPVS(m).Applies {
+		return Answer{}
+	}
+
+	if m.IPVS == nil {
+		return Answer{Unknown: true, Detail: "whether the nodes have IPVS services was not read from all of them"}
+	}
+
+	var on, modules []string
+
+	for _, use := range m.IPVS {
+		on = append(on, use.Machine)
+		for _, scheduler := range use.Schedulers {
+			modules = append(modules, ipvsModule+"_"+scheduler)
+		}
+	}
+
+	if len(modules) == 0 {
+		return Answer{}
+	}
+
+	slices.Sort(modules)
+	modules = append([]string{ipvsModule}, slices.Compact(modules)...)
+
+	return inConfig(func(cfg config.Config, _ Machine) Answer {
+		missing := slices.DeleteFunc(modules, func(module string) bool { return loads(cfg, module) })
+		if len(missing) == 0 {
+			return Answer{}
+		}
+
+		return yes("IPVS services are configured on %s, and its config does not load %s", named(on), strings.Join(missing, ", "))
+	})(m)
+}
+
+// ipvsUnseen: a workload may use IPVS where no node shows it, and the machine's config does not
+// load it. Whoever loads the module has seen to it.
+func ipvsUnseen(m Machine) Answer {
+	switch {
+	case m.NetAdmins != nil && len(m.NetAdmins) == 0:
+		return Answer{}
+	case m.Config != nil && m.Partial == "" && loads(m.Config, ipvsModule):
+		return Answer{}
+	case m.NetAdmins == nil:
+		return Answer{Unknown: true, Detail: "which workloads may configure a network of their own was not read"}
+	}
+
+	return yes("these may configure the network they have to themselves: %s", named(m.NetAdmins))
+}
 
 // defaultImageGC: neither threshold of the kubelet's image garbage collection is set.
 var defaultImageGC = inConfig(func(cfg config.Config, _ Machine) Answer {

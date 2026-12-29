@@ -26,6 +26,7 @@ import (
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/adopt"
 	"github.com/jarensaa/talos-operator/internal/classify"
+	"github.com/jarensaa/talos-operator/internal/releases"
 	"github.com/jarensaa/talos-operator/internal/render"
 	"github.com/jarensaa/talos-operator/internal/talos"
 )
@@ -50,6 +51,9 @@ type fleet struct {
 	all, members []talosv1alpha1.TalosMachine
 	// views is what was worked out of a machine's config in this pass, by its name.
 	views map[string]machineView
+	// ipvsUse is which members have IPVS services, once ipvsAsked: nil if that was not read.
+	ipvsUse   []releases.IPVSUse
+	ipvsAsked bool
 }
 
 func newFleet(tc *talosv1alpha1.TalosCluster, reader client.Reader, facts *clusterFacts,

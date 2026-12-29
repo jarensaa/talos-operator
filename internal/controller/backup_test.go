@@ -168,6 +168,36 @@ var _ = Describe("An upgrade that needs a recent backup", func() {
 		Expect(required().Status).To(Equal(metav1.ConditionTrue))
 	})
 
+	It("says at rest whether an upgrade would find one", func() {
+		recent := func() *metav1.Condition { return condition(h.tc, talosv1alpha1.ConditionBackupRecent) }
+		upgrades := func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled }
+
+		h.updateCluster(upgrades)
+		h.advance(time.Minute)
+		Expect(recent()).To(BeNil(), "none is asked for")
+
+		h.updateCluster(require("KubernetesUpgrade"))
+		h.advance(time.Minute)
+		Expect(recent().Status).To(Equal(metav1.ConditionFalse))
+		Expect(recent().Message).To(ContainSubstring("does not exist"))
+
+		takenAt(ago(maxAge - time.Hour))
+		h.advance(time.Minute)
+		Expect(recent().Status).To(Equal(metav1.ConditionTrue))
+		Expect(recent().ObservedGeneration).To(Equal(h.tc.Generation))
+
+		By("noticing that it got old, although nothing else changed")
+		h.clock = h.clock.Add(2 * time.Hour)
+		h.settle(nil)
+		Expect(recent().Status).To(Equal(metav1.ConditionFalse))
+		Expect(recent().Reason).To(Equal(talosv1alpha1.ReasonBackupNotRecent))
+
+		By("saying nothing once upgrades are off")
+		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) { tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityDisabled })
+		h.advance(time.Minute)
+		Expect(recent()).To(BeNil())
+	})
+
 	It("is refused by the API server when it could never be met", func() {
 		for _, spoil := range []func(*talosv1alpha1.Backup){
 			func(b *talosv1alpha1.Backup) { b.MaxAge = &metav1.Duration{} },

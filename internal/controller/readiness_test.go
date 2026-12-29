@@ -23,6 +23,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	talosmachine "github.com/siderolabs/talos/pkg/machinery/config/machine"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +32,7 @@ import (
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/plan"
+	"github.com/jarensaa/talos-operator/internal/talos"
 	"github.com/jarensaa/talos-operator/internal/talos/fake"
 )
 
@@ -69,6 +72,31 @@ var _ = Describe("What a release asks for", func() {
 		return c
 	}
 
+	// mayConfigureNetwork is a workload that could use IPVS in a network of its own.
+	mayConfigureNetwork := func(mutate func(pod *corev1.PodSpec)) string {
+		GinkgoHelper()
+
+		job := &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "balances", Namespace: h.tc.Namespace}}
+		job.Spec.Schedule = "0 3 * * *"
+		job.Spec.JobTemplate.Spec.Template.Spec = corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers: []corev1.Container{{Name: "a", Image: "registry.example.com/a:1", SecurityContext: &corev1.SecurityContext{
+				Capabilities: &corev1.Capabilities{Add: []corev1.Capability{"NET_ADMIN"}}}}},
+		}
+
+		if mutate != nil {
+			mutate(&job.Spec.JobTemplate.Spec.Template.Spec)
+		}
+
+		Expect(k8sClient.Create(ctx, job)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, job))).To(Succeed()) })
+
+		// The workloads were listed when the cluster came to rest, and are again after a while.
+		h.clock = h.clock.Add(workloadsInterval)
+
+		return job.Namespace + "/" + job.Name
+	}
+
 	everyNode := func(mutate func(role talosmachine.Type, n *fake.Node)) {
 		for _, n := range rolloutNodes {
 			role := talosmachine.TypeWorker
@@ -98,9 +126,10 @@ var _ = Describe("What a release asks for", func() {
 
 		next := readiness().Talos
 		Expect(next.Minor).To(Equal("v1.15"))
-		Expect(next.State).To(Equal(talosv1alpha1.ReadinessAcknowledge))
+		Expect(next.State).To(Equal(talosv1alpha1.ReadinessReady))
 		Expect(next.Findings).To(BeEmpty())
-		Expect(ids(next.Acknowledge)).To(ConsistOf("talos-1.15/ipvs"))
+		Expect(next.Unread).To(BeEmpty())
+		Expect(next.Acknowledge).To(BeEmpty(), "no node has an IPVS service, and no workload could have one of its own")
 		Expect(ids(next.Notes)).To(ConsistOf("talos-1.15/image-gc"))
 
 		Expect(readiness().Kubernetes).To(BeNil(), "Talos 1.14 runs no Kubernetes newer than the cluster's")
@@ -133,7 +162,7 @@ var _ = Describe("What a release asks for", func() {
 		Expect(k8sClient.Create(ctx, job)).To(Succeed())
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, job))).To(Succeed()) })
 
-		h.clock = h.clock.Add(mountsInterval)
+		h.clock = h.clock.Add(workloadsInterval)
 		h.settle(nil)
 
 		next := readiness().Talos.Acknowledge
@@ -148,7 +177,51 @@ var _ = Describe("What a release asks for", func() {
 		Expect(ids(readiness().Talos.Acknowledge)).NotTo(ContainElement(asked))
 	})
 
+	It("asks about IPVS only for a workload that could use it where no node shows it", func() {
+		who := mayConfigureNetwork(nil)
+		h.settle(nil)
+
+		next := readiness().Talos
+		Expect(next.State).To(Equal(talosv1alpha1.ReadinessAcknowledge))
+		Expect(ids(next.Acknowledge)).To(ConsistOf("talos-1.15/ipvs"))
+		Expect(next.Acknowledge[0].Message).To(ContainSubstring(who))
+	})
+
+	It("does not ask about one on the host's network, whose services the nodes show", func() {
+		mayConfigureNetwork(func(pod *corev1.PodSpec) { pod.HostNetwork = true })
+		h.settle(nil)
+		Expect(readiness().Talos.Acknowledge).To(BeEmpty())
+	})
+
+	It("refuses the upgrade while a node has IPVS services and nothing loads the modules", func() {
+		h.scenario.UpdateNode(workerAddr, func(n *fake.Node) { n.IPVS = []string{"rr"} })
+		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) {
+			tc.Spec.Versions.Talos = nextTalos
+			tc.Spec.Versions.Acknowledged = []string{"talos-1.15/ipvs"}
+			tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled
+		})
+		h.advance(time.Minute)
+
+		Expect(h.operation()).To(BeNil())
+		Expect(upToDate().Reason).To(Equal(talosv1alpha1.ReasonIncompatible), upToDate().Message)
+		Expect(ids(readiness().Talos.Findings)).To(Equal([]string{"talos-1.15/ipvs-in-use"}))
+		Expect(readiness().Talos.Findings[0].Message).To(ContainSubstring("ip_vs, ip_vs_rr"))
+
+		By("waiting while a node does not say")
+		h.scenario.UpdateNode(workerAddr, func(n *fake.Node) { n.IPVS = nil })
+		h.scenario.FailNext(fake.MethodIPVSSchedulers, workerAddr, status.Error(codes.PermissionDenied, "refused"))
+		h.advance(time.Minute)
+		Expect(h.operation()).To(BeNil())
+		Expect(upToDate().Reason).To(Equal(talosv1alpha1.ReasonUnverified), upToDate().Message)
+
+		By("going on once every node says that it has none")
+		h.scenario.FailNext(fake.MethodIPVSSchedulers, workerAddr, nil)
+		h.settle(h.started)
+		Expect(h.operation().Type).To(Equal(talosv1alpha1.OperationTalosUpgrade))
+	})
+
 	It("holds the upgrade of every node until somebody acknowledged it", func() {
+		mayConfigureNetwork(nil)
 		h.updateCluster(func(tc *talosv1alpha1.TalosCluster) {
 			tc.Spec.Versions.Talos = nextTalos
 			tc.Spec.Management.Upgrades = talosv1alpha1.CapabilityEnabled
@@ -185,6 +258,30 @@ var _ = Describe("What a release asks for", func() {
 		Expect(upToDate().Message).To(ContainSubstring("talos-1.15/ipvs-kube-proxy (" + cp1Machine + ")"))
 		Expect(readiness().Talos.State).To(Equal(talosv1alpha1.ReadinessActionRequired))
 		Expect(ids(readiness().Talos.Findings)).To(Equal([]string{"talos-1.15/ipvs-kube-proxy"}))
+	})
+
+	It("refuses the upgrade while a volume that would keep the kubelet from starting is not ready", func() {
+		const volume = "apiVersion: v1alpha1\nkind: UserVolumeConfig\nname: data\n" +
+			"provisioning:\n  diskSelector: {match: disk.transport == \"nvme\"}\n  minSize: 1GiB\n  maxSize: 2GiB\n" +
+			"encryption:\n  provider: luks2\n  keys: [{slot: 0, tpm: {}}]\n"
+
+		phase := func(phase string) {
+			everyNode(func(role talosmachine.Type, n *fake.Node) {
+				if role == talosmachine.TypeControlPlane {
+					n.Config.Active = liveConfig(role, volume)
+					n.Volumes = []talos.Volume{{Name: "u-data", Phase: phase}}
+				}
+			})
+			h.settle(nil)
+		}
+
+		phase("waiting")
+		Expect(ids(readiness().Talos.Findings)).To(Equal([]string{"talos-1.15/tpm-volumes"}))
+		Expect(readiness().Talos.Findings[0].Message).To(ContainSubstring("u-data"))
+
+		phase("ready")
+		Expect(readiness().Talos.Findings).To(BeEmpty())
+		Expect(readiness().Talos.Unread).To(BeEmpty())
 	})
 
 	It("looks ahead at the next Kubernetes minor now and then, once Talos runs it", func() {

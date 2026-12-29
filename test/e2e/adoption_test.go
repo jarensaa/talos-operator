@@ -256,6 +256,8 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		tc       *talosv1alpha1.TalosCluster
 		pools    map[talosv1alpha1.MachineRole]*talosv1alpha1.TalosMachinePool
 		machines []*talosv1alpha1.TalosMachine
+		// balancer is a workload that could use IPVS where no node shows it.
+		balancer *batchv1.CronJob
 		harness  talos.Reader
 		nodes    []netip.Addr
 		// untouched is every node's state before the TalosCluster existed.
@@ -430,12 +432,25 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		pools = map[talosv1alpha1.MachineRole]*talosv1alpha1.TalosMachinePool{}
 		untouched = snapshot(ctx, harness, nodes)
 
+		// A workload that could use IPVS in a network of its own, so that the next Talos has something
+		// to ask a human about. It is there before the operator lists the workloads, and never runs.
+		balancer = &batchv1.CronJob{ObjectMeta: metav1.ObjectMeta{Name: "may-use-ipvs", Namespace: testNamespace}}
+		balancer.Spec.Schedule, balancer.Spec.Suspend = "0 0 1 1 *", new(true)
+		balancer.Spec.JobTemplate.Spec.Template.Spec = corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers: []corev1.Container{{Name: "pause", Image: "registry.k8s.io/pause:3.10", SecurityContext: &corev1.SecurityContext{
+				Capabilities: &corev1.Capabilities{Add: []corev1.Capability{"NET_ADMIN"}}}}},
+		}
+		Expect(k8sClient.Create(ctx, balancer)).To(Succeed())
+
 		// All a user does to have a cluster adopted: a TalosCluster with nothing in it.
 		tc = &talosv1alpha1.TalosCluster{ObjectMeta: metav1.ObjectMeta{Name: "adopt", Namespace: testNamespace}}
 		Expect(k8sClient.Create(ctx, tc)).To(Succeed())
 	})
 
 	AfterAll(func(ctx context.Context) {
+		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, balancer))).To(Succeed())
+
 		// The TalosCluster first, so that nothing is written again; then machines before their
 		// pools, because a pool with members waits. None of them is owned by the TalosCluster.
 		Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tc))).To(Succeed())
@@ -722,9 +737,10 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		// A cluster that did not ask for release candidates is not told of any.
 		Expect(tc.Status.Versions.Available.Talos).NotTo(ContainElement(ContainSubstring("-")))
 
-		// The newest release that exists is at least the one it is upgraded to.
+		// The newest release that exists is at least the one it is upgraded to. The newest minor is last.
 		if target := os.Getenv("E2E_UPGRADE_TO"); target != "" && !strings.Contains(target, "-") {
-			newest := tc.Status.Versions.Available.Talos[0]
+			available := tc.Status.Versions.Available.Talos
+			newest := available[len(available)-1]
 			listed := version.MustParseSemantic(newest).AtLeast(version.MustParseSemantic(target))
 			Expect(listed).To(BeTrue(), "%s is listed, %s exists", newest, target)
 		}
@@ -905,6 +921,14 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 			Expect(next.Findings).To(BeEmpty(), "nothing in the harness cluster's config stands in the way")
 			Expect(next.Unread).To(BeEmpty())
 			Expect(next.Acknowledge).NotTo(BeEmpty())
+
+			// Every node was read for IPVS services and has none; what is left to ask about is the one
+			// workload that could have some where no node shows them.
+			if minorOf(target) == "v1.15" {
+				Expect(next.Acknowledge).To(ContainElement(And(HaveField("ID", "talos-1.15/ipvs"),
+					HaveField("Message", ContainSubstring(balancer.Namespace+"/"+balancer.Name)))))
+			}
+
 			Expect(next.State).To(Equal(talosv1alpha1.ReadinessAcknowledge))
 
 			By("asking for it without having looked")

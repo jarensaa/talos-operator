@@ -1,12 +1,17 @@
 {
   "product": "talos",
   "minor": "1.15",
-  "source": "v1.15.0-rc.0",
+  "source": "v1.15.0",
   "sections": [
     {
       "section": "Component Updates",
-      "sha256": "bba987c976884506f17a83a31a789ddb4a5a733f1faae7da7f6cc30ead4c4308",
-      "reviewed": "bba987c976884506f17a83a31a789ddb4a5a733f1faae7da7f6cc30ead4c4308"
+      "sha256": "a6c3fb161dd2166e6bace86888ca21109bacb14567f0f15fa4e74f404b3de693",
+      "reviewed": "a6c3fb161dd2166e6bace86888ca21109bacb14567f0f15fa4e74f404b3de693"
+    },
+    {
+      "section": "CRI Waits for the TPM Lock",
+      "sha256": "959dc36a16c4e38051bca097f26d4709ab649209933d4ee13cb3d9e6ff97cf7b",
+      "reviewed": "959dc36a16c4e38051bca097f26d4709ab649209933d4ee13cb3d9e6ff97cf7b"
     },
     {
       "section": "PKI Key Types",
@@ -17,6 +22,11 @@
       "section": "talosctl",
       "sha256": "92adadb3314843fb713a1fd175cb13ec24d21db4c64b1a26a418e6de1573d6ee",
       "reviewed": "92adadb3314843fb713a1fd175cb13ec24d21db4c64b1a26a418e6de1573d6ee"
+    },
+    {
+      "section": "System Disk Detection",
+      "sha256": "5d3b7d52ea51425c4d423551dbce65514d8ee11c4f02fd19dcd4efe1df8935df",
+      "reviewed": "5d3b7d52ea51425c4d423551dbce65514d8ee11c4f02fd19dcd4efe1df8935df"
     },
     {
       "section": "containerd",
@@ -112,6 +122,26 @@
       "section": "Boot and Install",
       "sha256": "1a41f00ef9876bd07115fb1fcc19752f65f7431df58d6d8a487b8648feb614ff",
       "reviewed": "1a41f00ef9876bd07115fb1fcc19752f65f7431df58d6d8a487b8648feb614ff"
+    },
+    {
+      "section": "Kubernetes Root CA Bundle",
+      "sha256": "13a5c4574f9f7a6a34ac088e81937a75e3651acd3573411bade0f3552e2abf3a",
+      "reviewed": "13a5c4574f9f7a6a34ac088e81937a75e3651acd3573411bade0f3552e2abf3a"
+    },
+    {
+      "section": "Extra Manifest URL Credentials",
+      "sha256": "1369bfbac8e5e6a46d36e88debd6195e4008ffc3433db614616e7a91821b08ee",
+      "reviewed": "1369bfbac8e5e6a46d36e88debd6195e4008ffc3433db614616e7a91821b08ee"
+    },
+    {
+      "section": "Talos Containers",
+      "sha256": "eee0cadf063b72597ed163194bc7b7425c18194bf1e2a7946f5114fa0a5de52a",
+      "reviewed": "eee0cadf063b72597ed163194bc7b7425c18194bf1e2a7946f5114fa0a5de52a"
+    },
+    {
+      "section": "Flannel",
+      "sha256": "df207f98462c7024b33fefe094df426dabdd2e00a7b76ec5103edaadc419d436",
+      "reviewed": "df207f98462c7024b33fefe094df426dabdd2e00a7b76ec5103edaadc419d436"
     }
   ]
 }

@@ -130,16 +130,17 @@ func notAllowed(method string) string {
 // before it checks DryRun (v1alpha1_server.go:203-205 in Talos v1.14), which would disarm the
 // rollback that protects an in-flight config change (§8.5).
 //
-// MachineService.Read reads any file of a node, its secrets included. It is let through for one
-// path: the firmware's Secure Boot db, which holds certificates and hashes and nothing secret
-// (§7.3).
+// MachineService.Read reads any file of a node, its secrets included. It is let through for two
+// paths, which hold nothing secret: the firmware's Secure Boot db, with certificates and hashes
+// (§7.3), and the kernel's list of IPVS services, with addresses and weights (§15.3).
 func checkReadOnly(method string, req any) string {
 	if readOnlyMethods[method] {
 		return ""
 	}
 
 	if method == machineapi.MachineService_Read_FullMethodName {
-		if read, ok := req.(*machineapi.ReadRequest); ok && read.GetPath() == SecureBootDBPath {
+		if read, ok := req.(*machineapi.ReadRequest); ok &&
+			(read.GetPath() == SecureBootDBPath || read.GetPath() == IPVSPath) {
 			return ""
 		}
 	}

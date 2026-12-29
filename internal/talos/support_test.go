@@ -23,6 +23,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/siderolabs/talos/pkg/machinery/gendata"
 	"k8s.io/apimachinery/pkg/util/version"
 )
 
@@ -58,6 +59,46 @@ func TestSupportsTalos(t *testing.T) {
 		if got, why := SupportsTalos(tag); got != want {
 			t.Errorf("%s: got %v (%s), want %v", tag, got, why, want)
 		}
+	}
+}
+
+// An operator built with a release candidate offers and starts no upgrade to what came after it.
+func TestAheadOfCandidate(t *testing.T) {
+	const candidate, final = "v1.15.0-rc.0", "v1.15.0"
+
+	for _, tt := range []struct {
+		tag, machinery string
+		refused        bool
+	}{
+		{final, candidate, true},
+		{"v1.15.1", candidate, true},
+		{"v1.15.0-rc.1", candidate, true},
+		{candidate, candidate, false},
+		{"v1.14.9", candidate, false},
+		{final, final, false},
+		{"v1.15.1", final, false},
+		{candidate, final, false},
+		{final, garbage, true},
+	} {
+		if why := aheadOfCandidate(tt.tag, tt.machinery); (why != "") != tt.refused {
+			t.Errorf("%s with machinery %s: got %q, want refused %v", tt.tag, tt.machinery, why, tt.refused)
+		}
+	}
+}
+
+// What the machinery says of itself is what go.mod requires.
+func TestReviewedTalosAsksTheMachinery(t *testing.T) {
+	gomod, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tag := strings.TrimSpace(gendata.VersionTag); !strings.Contains(string(gomod), "talos/pkg/machinery "+tag+"\n") {
+		t.Errorf("machinery says it is %q, and go.mod requires another", tag)
+	}
+
+	if ok, why := ReviewedTalos("v1.16.0"); ok || why == "" {
+		t.Error("a minor that is not supported is reviewed")
 	}
 }
 

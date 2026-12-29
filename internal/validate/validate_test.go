@@ -349,9 +349,11 @@ func TestTheStepFromTheBase(t *testing.T) {
 // the upgrade starts.
 func TestWhatTheReleasesAskFor(t *testing.T) {
 	const (
-		ipvs   = "- inline: |\n    apiVersion: v1alpha1\n    kind: KubeProxyConfig\n    mode: ipvs\n"
-		module = "- inline: |\n    apiVersion: v1alpha1\n    kind: KernelModuleConfig\n    name: ip_vs\n"
-		secret = "- secretKeyRef: {name: registry-credentials, key: config.yaml}\n"
+		ipvs = "- inline: |\n    apiVersion: v1alpha1\n    kind: KubeProxyConfig\n    mode: ipvs\n"
+		// A reservation that says nothing of memory is what a human is asked about.
+		reserved = "- inline: |\n    apiVersion: v1alpha1\n    kind: KubeletConfig\n    config:\n      systemReserved: {cpu: 100m}\n"
+		module   = "- inline: |\n    apiVersion: v1alpha1\n    kind: KernelModuleConfig\n    name: ip_vs\n"
+		secret   = "- secretKeyRef: {name: registry-credentials, key: config.yaml}\n"
 	)
 
 	source := upstream()
@@ -370,10 +372,10 @@ func TestWhatTheReleasesAskFor(t *testing.T) {
 		return run(t, validate.Options{Paths: []string{next.write(t)}, Base: []string{base.write(t)}, Source: source})
 	}
 
-	all := []string{"talos-1.15/ipvs"}
+	all := []string{"talos-1.15/system-reserved"}
 
 	// Nothing is wrong, and nobody said they looked.
-	problems, skipped := check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", ""))
+	problems, skipped := check(at("v1.14.2", "v1.14", reserved), at("v1.15.0", "v1.14", reserved))
 	if len(problems) != 1 || !strings.Contains(problems[0], "spec.versions.acknowledged lists "+all[0]) {
 		t.Fatalf("problems %q", problems)
 	}
@@ -384,11 +386,14 @@ func TestWhatTheReleasesAskFor(t *testing.T) {
 	}
 
 	// What only a node knows is left to the operator, and that is said.
-	if last := skipped[len(skipped)-1]; !strings.Contains(last, "talos-1.15/etc-kubernetes") || !strings.Contains(last, "status.readiness") {
-		t.Fatalf("skipped %q", skipped)
+	last := skipped[len(skipped)-1]
+	for _, said := range []string{"talos-1.15/etc-kubernetes", "talos-1.15/ipvs", "talos-1.15/ipvs-in-use", "status.readiness"} {
+		if !strings.Contains(last, said) {
+			t.Fatalf("%s is not said: %q", said, skipped)
+		}
 	}
 
-	if problems, _ = check(at("v1.14.2", "v1.14", ""), at("v1.15.0", "v1.14", "", all...)); len(problems) != 0 {
+	if problems, _ = check(at("v1.14.2", "v1.14", reserved), at("v1.15.0", "v1.14", reserved, all...)); len(problems) != 0 {
 		t.Fatalf("acknowledged: %q", problems)
 	}
 
