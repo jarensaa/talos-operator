@@ -70,6 +70,7 @@ func (f *fleet) releaseMachines(ctx context.Context, only []string) []releases.M
 			m.Unread = "the node did not answer"
 		default:
 			m.SecureBoot, m.SELinuxEnforcing = b.node.secureBoot, b.node.selinuxEnforcing
+			m.Volumes = volumePhases(tm.Status.Health)
 
 			cfg, err := talos.ParseMachineConfig(b.node.activeConfig)
 			if err != nil {
@@ -90,6 +91,21 @@ func (f *fleet) releaseMachines(ctx context.Context, only []string) []releases.M
 		}
 
 		out = append(out, m)
+	}
+
+	return out
+}
+
+// volumePhases is the phase of every volume of a machine, or nil when not all are known: status
+// holds only what was read, and only so many.
+func volumePhases(health *talosv1alpha1.NodeHealth) map[string]string {
+	if health == nil || len(health.Volumes) == 0 || len(health.Volumes) >= maxHealthEntries {
+		return nil
+	}
+
+	out := make(map[string]string, len(health.Volumes))
+	for _, v := range health.Volumes {
+		out[v.Name] = v.Phase
 	}
 
 	return out

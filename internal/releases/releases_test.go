@@ -65,6 +65,12 @@ const (
 	multipathd = doc + "ExtensionServiceConfig\nname: multipathd\nconfigFiles:\n  - content: a\n    mountPath: /etc/multipath.conf\n"
 	criMetrics = doc + "CRICustomizationConfig\nname: metrics\ncontent: |\n  [metrics]\n    address = \"0.0.0.0:11234\"\n"
 	ipvs       = doc + "KubeProxyConfig\nmode: ipvs\n"
+	tpmVolumes = "talos-1.15/tpm-volumes"
+	tpmKey     = "provisioning:\n  diskSelector: {match: disk.transport == \"nvme\"}\n  minSize: 1GiB\n  maxSize: 2GiB\n" +
+		"encryption:\n  provider: luks2\n  keys: [{slot: 0, tpm: {}}]\n"
+	tpmUser    = doc + "UserVolumeConfig\nname: data\n" + tpmKey
+	tpmRaw     = doc + "RawVolumeConfig\nname: data\n" + tpmKey
+	tpmSwap    = doc + "SwapVolumeConfig\nname: data\n" + tpmKey
 	ipvsModule = doc + "KernelModuleConfig\nname: ip_vs\n"
 )
 
@@ -74,6 +80,13 @@ func TestWhatATalosUpgradeFinds(t *testing.T) {
 
 	large := doc + "ExtensionServiceConfig\nname: big\nconfigFiles:\n  - mountPath: /etc/big\n    content: " +
 		strings.Repeat("a", 1<<20) + "\n"
+
+	volumes := func(patch string, phases map[string]string) releases.Machine {
+		m := worker(t, patch)
+		m.Volumes = phases
+
+		return m
+	}
 
 	for _, tt := range []struct {
 		name    string
@@ -91,6 +104,14 @@ func TestWhatATalosUpgradeFinds(t *testing.T) {
 			"\n  [plugins.\"io.containerd.server.v1.metrics\"]\n    address = \"0.0.0.0:11234\"\n"), ""},
 		{"IPVS without its module", controlPlane(t, ipvs), "talos-1.15/ipvs-kube-proxy"},
 		{"IPVS with its module", controlPlane(t, ipvs, ipvsModule), ""},
+		{"a user volume with a TPM key that waits", volumes(tpmUser, map[string]string{"u-data": "waiting"}), tpmVolumes},
+		{"one that failed", volumes(tpmUser, map[string]string{"u-data": "failed"}), tpmVolumes},
+		{"one Talos says nothing of", volumes(tpmUser, map[string]string{"EPHEMERAL": "ready"}), tpmVolumes},
+		{"one that is ready", volumes(tpmUser, map[string]string{"u-data": "ready"}), ""},
+		{"a raw volume with a TPM key that waits", volumes(tpmRaw, map[string]string{"r-data": "waiting"}), tpmVolumes},
+		{"a swap volume with a TPM key that waits", volumes(tpmSwap, map[string]string{"s-data": "waiting"}), tpmVolumes},
+		{"a volume with another key that waits", volumes(strings.Replace(tpmUser, "tpm: {}", "nodeID: {}", 1),
+			map[string]string{"u-data": "waiting"}), ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := releases.Before(releases.Talos, oldTalos, newTalos, nil, []releases.Machine{tt.machine})
@@ -102,6 +123,15 @@ func TestWhatATalosUpgradeFinds(t *testing.T) {
 				t.Fatalf("the finding names %v", got.Findings[0].Machines)
 			}
 		})
+	}
+}
+
+// Whether a volume with a key in the TPM is ready is asked only of a machine that has one.
+func TestVolumesThatWereNotRead(t *testing.T) {
+	got := releases.Before(releases.Talos, oldTalos, newTalos, nil, []releases.Machine{controlPlane(t), worker(t, tpmUser)})
+	if len(got.Findings) != 0 || !slices.Equal(ids(got.Unknown), []string{tpmVolumes}) ||
+		!slices.Equal(got.Unknown[0].Machines, []string{"w-1"}) {
+		t.Fatalf("got %+v", got)
 	}
 }
 

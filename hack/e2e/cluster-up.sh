@@ -16,7 +16,7 @@ CLUSTER_NAME=${CLUSTER_NAME:-talos-operator-e2e}
 # suite has a Talos upgrade to perform (test/e2e/adoption_test.go). While that minor is not out,
 # it is its newest release candidate.
 TALOS_VERSION=${TALOS_VERSION:-v1.14.9}
-UPGRADE_TO=${UPGRADE_TO:-v1.15.0-rc.0}
+UPGRADE_TO=${UPGRADE_TO:-v1.15.0}
 # Likewise for Kubernetes: one minor below KUBERNETES_UPGRADE_TO, for the suite to upgrade.
 KUBERNETES_VERSION=${KUBERNETES_VERSION:-1.36.0}
 KUBERNETES_UPGRADE_TO=${KUBERNETES_UPGRADE_TO:-1.37.0}

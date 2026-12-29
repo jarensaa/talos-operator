@@ -117,6 +117,9 @@ type Machine struct {
 	Refused string
 	// SecureBoot and SELinuxEnforcing are nil when they were not read.
 	SecureBoot, SELinuxEnforcing *bool
+	// Volumes is the phase of each of Talos's volumes on the machine by its ID, such as "u-data", as
+	// Talos names it; nil when they were not read.
+	Volumes map[string]string
 	// HostPaths is what the workloads of the cluster mount of a node's file system; nil when it was
 	// not read. A workload may come to any node, so it is the same for every machine.
 	HostPaths []HostPath

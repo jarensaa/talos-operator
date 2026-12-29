@@ -25,7 +25,7 @@ Knobs (environment variables for `hack/e2e/cluster-up.sh`):
 | Variable | Default | Purpose |
 |---|---|---|
 | `TALOS_VERSION` | `v1.14.9` | Talos version booted and installed: one minor below `UPGRADE_TO` |
-| `UPGRADE_TO` | `v1.15.0-rc.0` | The version the suite upgrades every node to: the newest release of the minor the operator is built for, or its newest release candidate |
+| `UPGRADE_TO` | `v1.15.0` | The version the suite upgrades every node to: the newest release of the minor the operator is built for, or its newest release candidate |
 | `KUBERNETES_VERSION` | `1.36.0` | Kubernetes version the cluster is created with: one minor below `KUBERNETES_UPGRADE_TO` |
 | `KUBERNETES_UPGRADE_TO` | `1.37.0` | The Kubernetes version the suite upgrades the cluster to |
 | `CONTROLPLANES` / `WORKERS` | `3` / `1` | Configured nodes |

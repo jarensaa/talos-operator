@@ -30,6 +30,7 @@ import (
 
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 	"github.com/jarensaa/talos-operator/internal/plan"
+	"github.com/jarensaa/talos-operator/internal/talos"
 	"github.com/jarensaa/talos-operator/internal/talos/fake"
 )
 
@@ -185,6 +186,30 @@ var _ = Describe("What a release asks for", func() {
 		Expect(upToDate().Message).To(ContainSubstring("talos-1.15/ipvs-kube-proxy (" + cp1Machine + ")"))
 		Expect(readiness().Talos.State).To(Equal(talosv1alpha1.ReadinessActionRequired))
 		Expect(ids(readiness().Talos.Findings)).To(Equal([]string{"talos-1.15/ipvs-kube-proxy"}))
+	})
+
+	It("refuses the upgrade while a volume that would keep the kubelet from starting is not ready", func() {
+		const volume = "apiVersion: v1alpha1\nkind: UserVolumeConfig\nname: data\n" +
+			"provisioning:\n  diskSelector: {match: disk.transport == \"nvme\"}\n  minSize: 1GiB\n  maxSize: 2GiB\n" +
+			"encryption:\n  provider: luks2\n  keys: [{slot: 0, tpm: {}}]\n"
+
+		phase := func(phase string) {
+			everyNode(func(role talosmachine.Type, n *fake.Node) {
+				if role == talosmachine.TypeControlPlane {
+					n.Config.Active = liveConfig(role, volume)
+					n.Volumes = []talos.Volume{{Name: "u-data", Phase: phase}}
+				}
+			})
+			h.settle(nil)
+		}
+
+		phase("waiting")
+		Expect(ids(readiness().Talos.Findings)).To(Equal([]string{"talos-1.15/tpm-volumes"}))
+		Expect(readiness().Talos.Findings[0].Message).To(ContainSubstring("u-data"))
+
+		phase("ready")
+		Expect(readiness().Talos.Findings).To(BeEmpty())
+		Expect(readiness().Talos.Unread).To(BeEmpty())
 	})
 
 	It("looks ahead at the next Kubernetes minor now and then, once Talos runs it", func() {

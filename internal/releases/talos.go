@@ -112,8 +112,18 @@ var talosRecords = []Record{
 
 	{Product: Talos, Minor: 15, Entries: []Entry{
 		{Section: "Component Updates", Verdict: NotAffected, Why: "What matters of them has a section of its own."},
+		{
+			Section: "CRI Waits for the TPM Lock", Verdict: Check, ID: "talos-1.15/tpm-volumes",
+			Why: "Such a volume was only warned of, and now keeps the kubelet from starting: the node does not come back from the upgrade. " +
+				"STATE and EPHEMERAL are waited for as well, and are there on a node that runs.",
+			Do: "Talos 1.15 does not start the kubelet before every volume with a key in the TPM is ready: fix the volume, such as a disk " +
+				"selector that matches no disk, or remove its document",
+			Applies: pendingTPMVolumes,
+		},
 		{Section: "PKI Key Types", Verdict: NotAffected, Why: "For new certificate authorities. A cluster keeps the ones it has."},
 		{Section: "talosctl", Verdict: NotAffected, Why: "The operator does not use it."},
+		{Section: "System Disk Detection", Verdict: NotAffected,
+			Why: "Talos tells its own disk from another with a Talos layout, and falls back to what it did. The operator names no disk when it upgrades or removes."},
 		{
 			Section: "containerd", Verdict: Check, ID: "talos-1.15/containerd-v4",
 			Why: "What moved is ignored without an error. A setting may be written in both places, and each version reads its own, so it can be added first.",
@@ -201,6 +211,10 @@ var talosRecords = []Record{
 		{Section: "CPU Scaling Configuration", Verdict: NotAffected, Why: "New, and used by whoever declares it."},
 		{Section: "Kernel Log Extra Tags", Verdict: NotAffected, Why: "New, and used by whoever declares it."},
 		{Section: "Boot and Install", Verdict: NotAffected, Why: "Talos waits longer for its own disk, and refuses to install to one in other use."},
+		{Section: "Kubernetes Root CA Bundle", Verdict: NotAffected, Why: "Differs only while a CA is rotated, which the operator does not do."},
+		{Section: "Extra Manifest URL Credentials", Verdict: NotAffected,
+			Why: "Talos's own resource gets another name. What it applied is tracked by object and not by that name, and the operator reads no manifest."},
+		{Section: "Flannel", Verdict: NotAffected, Why: "Off in a config of this contract. A config of the next one turns the probes on."},
 	}},
 }
 
