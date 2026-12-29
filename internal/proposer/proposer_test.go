@@ -25,6 +25,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -240,7 +241,7 @@ func (w *world) atRest(readiness *talosv1alpha1.Readiness) {
 
 		for _, c := range []string{
 			talosv1alpha1.ConditionHealthy, talosv1alpha1.ConditionVersionsReachable, talosv1alpha1.ConditionTalosUpToDate,
-			talosv1alpha1.ConditionKubernetesUpToDate, talosv1alpha1.ConditionConfigInSync,
+			talosv1alpha1.ConditionKubernetesUpToDate, talosv1alpha1.ConditionConfigInSync, talosv1alpha1.ConditionInstallerBootable,
 		} {
 			tc.Status.Conditions = append(tc.Status.Conditions, metav1.Condition{
 				Type: c, Status: metav1.ConditionTrue, Reason: "Succeeded", LastTransitionTime: now, ObservedGeneration: tc.Generation,
@@ -817,6 +818,90 @@ func TestAChangeByHandIsCalledFor(t *testing.T) {
 	if got := message(w.pass(), talosv1alpha1.ConditionActionRequired); !strings.HasPrefix(got, "True") {
 		t.Fatal(got)
 	}
+}
+
+// What would refuse an upgrade once it is merged holds back its pull request, and nothing else.
+func TestAnUpgradeWaitsForWhatWouldRefuseIt(t *testing.T) {
+	says := func(name string, status metav1.ConditionStatus) func(*talosv1alpha1.TalosCluster) {
+		return func(tc *talosv1alpha1.TalosCluster) {
+			meta.SetStatusCondition(&tc.Status.Conditions, metav1.Condition{
+				Type: name, Status: status, Reason: "Said", Message: "found on " + secretNode, ObservedGeneration: tc.Generation,
+			})
+		}
+	}
+	needsBackup := func(tc *talosv1alpha1.TalosCluster) {
+		tc.Spec.Backup = &talosv1alpha1.Backup{RequiredBefore: []talosv1alpha1.BackedUpOperation{"TalosUpgrade"}}
+	}
+
+	const (
+		bootable = talosv1alpha1.ConditionInstallerBootable
+		recent   = talosv1alpha1.ConditionBackupRecent
+	)
+
+	for _, release := range []string{"v1.14.9", "v1.15.0"} {
+		t.Run(release, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t, written)
+			w.release(release)
+			w.atRest(ready())
+
+			w.cluster(says(bootable, metav1.ConditionFalse))
+
+			tp := w.pass()
+			w.none("would not boot the installer")
+
+			if got := message(tp, talosv1alpha1.ConditionActionRequired); !strings.HasPrefix(got, "True") || strings.Contains(got, secretNode) {
+				t.Fatal(got)
+			}
+
+			w.cluster(says(bootable, metav1.ConditionUnknown))
+			w.pass()
+			w.none("is not known")
+
+			// A backup makes itself: nobody is called for it.
+			w.cluster(says(bootable, metav1.ConditionTrue))
+			w.cluster(needsBackup)
+			w.pass()
+			w.none("whether there is a recent backup of etcd is not known")
+
+			w.cluster(says(recent, metav1.ConditionFalse))
+
+			tp = w.pass()
+			w.none("asks for a recent backup of etcd and there is none")
+
+			if got := message(tp, talosv1alpha1.ConditionActionRequired); !strings.HasPrefix(got, "False") {
+				t.Fatal(got)
+			}
+
+			w.cluster(says(recent, metav1.ConditionTrue))
+			w.pass()
+
+			open := w.one("Upgrade Talos to " + release)
+
+			// It gets old while somebody reads the pull request, which stays.
+			w.cluster(says(recent, metav1.ConditionFalse))
+			w.pass()
+
+			if again := w.one("Upgrade Talos to " + release); again.Number != open.Number {
+				t.Fatal("the pull request was opened again")
+			}
+		})
+	}
+
+	t.Run("not what comes before the upgrade", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t, written)
+		w.release("v1.15.0")
+		w.atRest(&talosv1alpha1.Readiness{Talos: &talosv1alpha1.ReleaseReadiness{
+			Minor: "v1.15", State: talosv1alpha1.ReadinessActionRequired,
+			Findings: []talosv1alpha1.ReadinessItem{item("talos-1.15/ipvs-kube-proxy")},
+		}})
+		w.cluster(says(bootable, metav1.ConditionFalse))
+		w.pass()
+		w.one("Prepare for the next release: talos-1.15/ipvs-kube-proxy")
+	})
 }
 
 // A Git host that is down is no reason to do anything, and is asked again.

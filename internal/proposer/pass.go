@@ -319,7 +319,7 @@ func (p *pass) changes(ctx context.Context) ([]change, error) {
 
 		switch {
 		case c.Patch:
-			patches = append(patches, *c)
+			patches = append(patches, p.hold(*c))
 		case c.Kind == talosv1alpha1.ProposalTalos:
 			forTalos = p.asked(*c, p.readiness(c.Kind), "v"+minorOf(c.To))
 		default:
@@ -459,7 +459,17 @@ func (p *pass) asked(upgrade change, readiness *talosv1alpha1.ReleaseReadiness, 
 		upgrade.said = append(upgrade.said, manifests.Note{Item: item.ID, Why: releases.Do(item.ID)})
 	}
 
-	return append(out, upgrade)
+	return append(out, p.hold(upgrade))
+}
+
+// hold has an upgrade wait for what would refuse it, whichever version it is to. What comes before
+// or after an upgrade does not wait for it, and a pull request that is open stays open.
+func (p *pass) hold(upgrade change) change {
+	if upgrade.Blocked == "" {
+		upgrade.Blocked, upgrade.Manual = plan.UpgradeWait(p.tc, upgrade.Kind)
+	}
+
+	return upgrade
 }
 
 // after is what the last upgrade asks for. The operator says that it is outstanding and when it

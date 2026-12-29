@@ -276,3 +276,61 @@ func TestClusterWait(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradeWait(t *testing.T) {
+	const (
+		bootable = talosv1alpha1.ConditionInstallerBootable
+		recent   = talosv1alpha1.ConditionBackupRecent
+		ok       = metav1.ConditionTrue
+		no       = metav1.ConditionFalse
+
+		forTalos      = talosv1alpha1.ProposalTalos
+		forKubernetes = talosv1alpha1.ProposalKubernetes
+	)
+
+	beforeTalos := []talosv1alpha1.BackedUpOperation{"TalosUpgrade"}
+	beforeKubernetes := []talosv1alpha1.BackedUpOperation{"KubernetesUpgrade"}
+
+	type said map[string]metav1.ConditionStatus
+
+	for name, tc := range map[string]struct {
+		kind          talosv1alpha1.ProposalKind
+		before        []talosv1alpha1.BackedUpOperation
+		said          said
+		old           bool
+		waits, byHand bool
+	}{
+		"nothing in the way":              {forTalos, nil, said{bootable: ok}, false, false, false},
+		"the wrong installer":             {forTalos, nil, said{bootable: no}, false, true, true},
+		"not known whether it boots":      {forTalos, nil, said{bootable: metav1.ConditionUnknown}, false, true, false},
+		"nothing said":                    {forTalos, nil, nil, false, true, false},
+		"said of an older spec":           {forTalos, nil, said{bootable: ok}, true, true, false},
+		"Kubernetes installs no system":   {forKubernetes, nil, said{bootable: no}, false, false, false},
+		"a backup that is not asked for":  {forTalos, nil, said{bootable: ok, recent: no}, false, false, false},
+		"one for the other kind":          {forKubernetes, beforeTalos, said{recent: no}, false, false, false},
+		"a backup that is old":            {forTalos, beforeTalos, said{bootable: ok, recent: no}, false, true, false},
+		"one that is old, for Kubernetes": {forKubernetes, beforeKubernetes, said{recent: no}, false, true, false},
+		"one nothing is said of":          {forKubernetes, beforeKubernetes, nil, false, true, false},
+		"one that is recent":              {forKubernetes, beforeKubernetes, said{recent: ok}, false, false, false},
+	} {
+		cluster := &talosv1alpha1.TalosCluster{}
+		cluster.Generation = 3
+
+		if tc.before != nil {
+			cluster.Spec.Backup = &talosv1alpha1.Backup{RequiredBefore: tc.before}
+		}
+
+		for condition, status := range tc.said {
+			c := metav1.Condition{Type: condition, Status: status, ObservedGeneration: 3}
+			if tc.old {
+				c.ObservedGeneration = 2
+			}
+
+			cluster.Status.Conditions = append(cluster.Status.Conditions, c)
+		}
+
+		if why, byHand := UpgradeWait(cluster, tc.kind); (why != "") != tc.waits || byHand != tc.byHand {
+			t.Errorf("%s: got %q, by hand %v", name, why, byHand)
+		}
+	}
+}

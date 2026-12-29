@@ -524,6 +524,7 @@ If Flux applies your TalosCluster from a repository on GitHub, the cluster can p
 - **Closing is a no.** That version is not proposed again, the next one is. Reopen the pull request if you change your mind.
 - **Pushing to its branch makes it yours.** It is not changed or closed any more.
 - **What you have to look at** before a minor ([What the next release asks for](#what-the-next-release-asks-for)) is in the pull request and in the file, as commented lines under `versions`. Uncomment them once you have looked. If you merge without, the operator does not start the upgrade.
+- **An upgrade that would be refused** is not proposed: not while a machine with Secure Boot on wouldn't boot the installer its spec names (`InstallerBootable`), nor while `spec.backup` asks for a recent backup of etcd and there is none (`BackupRecent`). The first is yours to fix. The second passes with the next backup. A pull request that is already open stays open.
 - **What it cannot write** it does not guess. The TalosProposer's condition `ActionRequired` says what to change, and an alert does.
 
 A release candidate is only proposed to a cluster with `versions.channel: Candidate`.
@@ -712,7 +713,7 @@ gates:
       verbs: ["get"]
 ```
 
-The check is off until you add `requiredBefore`. While upgrades are enabled, the `BackupRequired` condition says whether both kinds wait for a backup, and is `False` if either doesn't.
+The check is off until you add `requiredBefore`. While upgrades are enabled, the `BackupRequired` condition says whether both kinds wait for a backup, and is `False` if either doesn't. `BackupRecent` says whether an upgrade that started now would find a recent one.
 
 **What to record.** The operator believes the time it reads, so write it as the last step of the job that gets the backup out of the cluster:
 

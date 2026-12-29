@@ -16,6 +16,8 @@ limitations under the License.
 
 package v1alpha1
 
+import "slices"
+
 // What spec.management lets the operator do (docs/scope.md §8.1, invariant 6). Everything that
 // asks whether a capability is enabled asks here, so the answer is the same wherever it is asked.
 //
@@ -44,6 +46,12 @@ func (m Management) MayChangeMembership() bool {
 // TakesEtcd reports whether the operator is to take backups of etcd. It is no capability: a
 // snapshot changes nothing on the cluster, and is taken while the operator only observes too.
 func (b *Backup) TakesEtcd() bool { return b != nil && b.Etcd != nil }
+
+// RequiredFor reports whether an operation of this type does not start without a recent backup of
+// etcd.
+func (b *Backup) RequiredFor(of OperationType) bool {
+	return b != nil && slices.Contains(b.RequiredBefore, BackedUpOperation(of))
+}
 
 // MayMaintain reports whether the operator may do the upkeep it does by itself, defragmenting
 // etcd: maintenance is Enabled and config is Manage.

@@ -22,6 +22,9 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	talosv1alpha1 "github.com/jarensaa/talos-operator/api/v1alpha1"
 )
 
@@ -226,20 +229,6 @@ func makeRoom(p Proposal, open []OpenProposal) (bool, []string) {
 // ClusterWait says why a cluster cannot take a change now, or returns "": it is adopted, healthy
 // and at rest, and runs what its spec asks for.
 func ClusterWait(tc *talosv1alpha1.TalosCluster) string {
-	condition := func(name string) (string, string) {
-		for _, c := range tc.Status.Conditions {
-			if c.Type == name {
-				if c.ObservedGeneration != 0 && c.ObservedGeneration < tc.Generation {
-					return "Unknown", "not observed yet"
-				}
-
-				return string(c.Status), c.Reason
-			}
-		}
-
-		return "Unknown", "not reported"
-	}
-
 	switch {
 	case !tc.DeletionTimestamp.IsZero():
 		return "the cluster is being deleted"
@@ -265,10 +254,59 @@ func ClusterWait(tc *talosv1alpha1.TalosCluster) string {
 		talosv1alpha1.ConditionHealthy, talosv1alpha1.ConditionVersionsReachable, talosv1alpha1.ConditionTalosUpToDate,
 		talosv1alpha1.ConditionKubernetesUpToDate, talosv1alpha1.ConditionConfigInSync,
 	} {
-		if status, reason := condition(name); status != "True" {
-			return fmt.Sprintf("the cluster's condition %s is %s (%s)", name, strings.ToLower(status), reason)
+		if status, reason := reported(tc, name); status != metav1.ConditionTrue {
+			return fmt.Sprintf("the cluster's condition %s is %s (%s)", name, strings.ToLower(string(status)), reason)
 		}
 	}
 
 	return ""
+}
+
+// reported is a condition of a cluster as it is now: one that was not observed since the spec
+// changed says nothing.
+func reported(tc *talosv1alpha1.TalosCluster, name string) (metav1.ConditionStatus, string) {
+	c := meta.FindStatusCondition(tc.Status.Conditions, name)
+
+	switch {
+	case c == nil:
+		return metav1.ConditionUnknown, "not reported"
+	case c.ObservedGeneration != 0 && c.ObservedGeneration < tc.Generation:
+		return metav1.ConditionUnknown, "not observed yet"
+	}
+
+	return c.Status, c.Reason
+}
+
+// UpgradeWait says why an upgrade of a product, to whichever version, would not start on the cluster
+// as it is, or returns "": a pull request for one that is merged and then refused helps nobody. By
+// hand says that waiting does not help. An upgrade asks both again when it starts, and whether the
+// firmware trusts who signed the installer only then (docs/scope.md §7.3).
+func UpgradeWait(tc *talosv1alpha1.TalosCluster, kind talosv1alpha1.ProposalKind) (why string, byHand bool) {
+	of := talosv1alpha1.OperationKubernetesUpgrade
+
+	if kind == talosv1alpha1.ProposalTalos {
+		of = talosv1alpha1.OperationTalosUpgrade
+
+		switch status, reason := reported(tc, talosv1alpha1.ConditionInstallerBootable); status {
+		case metav1.ConditionTrue:
+		case metav1.ConditionFalse:
+			return "a machine has Secure Boot on and would not boot the installer its spec names, see the condition " +
+				"InstallerBootable of the TalosCluster", true
+		default:
+			return "whether every machine would boot the installer its spec names is not known (" + reason + ")", false
+		}
+	}
+
+	if !tc.Spec.Backup.RequiredFor(of) {
+		return "", false
+	}
+
+	switch status, reason := reported(tc, talosv1alpha1.ConditionBackupRecent); status {
+	case metav1.ConditionTrue:
+		return "", false
+	case metav1.ConditionFalse:
+		return "spec.backup asks for a recent backup of etcd and there is none, see the condition BackupRecent of the TalosCluster", false
+	default:
+		return "whether there is a recent backup of etcd is not known (" + reason + ")", false
+	}
 }

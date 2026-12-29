@@ -267,7 +267,7 @@ spec:
 
 status:
   phase: Adopting | Adopted | Managed | Degraded   # only moves forward (§12.14)
-  conditions:                         # ResourcesDerived, ConfigProven, ConfigHandover, ConfigInSync, TalosUpToDate, KubernetesUpToDate, VersionsReachable, MigrationsPending, BackupRequired, BackupCurrent, Healthy, RolloutBlocked, EtcdMaintained, ...
+  conditions:                         # ResourcesDerived, ConfigProven, ConfigHandover, ConfigInSync, TalosUpToDate, KubernetesUpToDate, VersionsReachable, MigrationsPending, BackupRequired, BackupRecent, BackupCurrent, Healthy, RolloutBlocked, EtcdMaintained, ...
   observed:
     talosVersions: { v1.14.0: 3 }
     kubernetesVersion: 1.37.0
@@ -1033,6 +1033,7 @@ An owner who wants one taken before every operation runs their own snapshot Job 
 - It is asked when an operation starts and not again. A backup that gets old while an upgrade runs does not stop it between two nodes, which would only leave the cluster on two versions for longer. A Kubernetes upgrade over several minors is an operation per minor, so each asks.
 - It is not a gate (§6.4). Gates hold for every operation and while a changed node is verified, where the age of a backup says nothing, and their expressions have no notion of now.
 - It is off unless declared, so that upgrading the operator does not stop anybody's upgrades. While upgrades are enabled, `BackupRequired` is false for as long as either kind starts without one.
+- **It is said before anybody asks for an upgrade.** While upgrades are enabled and one of them waits for a backup, `BackupRecent` says at rest whether one that started now would find it, so that the proposer does not ask for a merge that is then refused (§16.3). It allows nothing: the upgrade asks again.
 - **The operator believes what it reads.** Of a backup recorded in an object it does not know where it is, whether it is whole, or whether it can be restored. That the time is written only after the copy outside the cluster was looked at is the owner's to see to.
 
 #### 8.5.5 Rejected alternative: node-local rollback agent (DaemonSet)
@@ -1726,6 +1727,7 @@ The operator answers this, in status, whether there is a proposer or not (`statu
 The proposer opens a pull request for a version only when:
 - the readiness is known, and nothing in it is open but acknowledgements;
 - the cluster is adopted, healthy, and at rest: no operation in flight or halted, and `VersionsReachable` true;
+- the upgrade would not be refused for something that has nothing to do with the version (`plan.UpgradeWait`, decided 2026-12-29, by the owner): for Talos, `InstallerBootable` is true (§7.3), and where `spec.backup.requiredBefore` names the kind of upgrade, `BackupRecent` is (§8.5.4). A wrong installer needs a change by hand and is said in `ActionRequired`; a backup is waited for. This holds for patch releases too, but not for a change that comes before or after an upgrade, and a pull request that is open stays open. Whether a firmware trusts who signed the installer is not known before the upgrade starts, because Image Factory is asked only then (§12.28);
 - every node runs what the version needs: the lowest Talos and the lowest kubelet in `status.versions` are held against it, beside the versions the file names. A node that has no TalosMachine is upgraded by nobody, and may run less than the file says;
 - Flux has caught up: the Kustomization is Ready, not suspended, and what the repository says is what the cluster has;
 - the release of a next minor has been known for `minimumAge`, 24 hours unless set. A patch release waits for no time (decided 2026-12-22, by the owner): it may fix a vulnerability, which nothing here can tell, and its pull request changes nothing before a human merges it. Neither Talos nor Kubernetes has an upgrade across a major version, and none is proposed; once there is one, it waits 72 hours. No upstream says when a release came out, which is why `bump` cannot wait (§12.29). The proposer runs all the time and remembers when it first saw one.

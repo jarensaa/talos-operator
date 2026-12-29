@@ -110,7 +110,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		before, ok := e.ObjectOld.(*talosv1alpha1.TalosCluster)
 		after, isCluster := e.ObjectNew.(*talosv1alpha1.TalosCluster)
 
-		return ok && isCluster && (plan.ClusterWait(before) != plan.ClusterWait(after) ||
+		return ok && isCluster && (plan.ClusterWait(before) != plan.ClusterWait(after) || upgradesWait(before) != upgradesWait(after) ||
 			!equality.Semantic.DeepEqual(before.Status.Readiness, after.Status.Readiness))
 	}}
 
@@ -119,6 +119,14 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&talosv1alpha1.TalosCluster{}, handler.EnqueueRequestsFromMapFunc(r.proposersOf), builder.WithPredicates(news)).
 		Named("talosproposer").
 		Complete(r)
+}
+
+// upgradesWait is what holds up the upgrades of a cluster, of either product.
+func upgradesWait(tc *talosv1alpha1.TalosCluster) [2]string {
+	forTalos, _ := plan.UpgradeWait(tc, talosv1alpha1.ProposalTalos)
+	forKubernetes, _ := plan.UpgradeWait(tc, talosv1alpha1.ProposalKubernetes)
+
+	return [2]string{forTalos, forKubernetes}
 }
 
 func (r *Reconciler) proposersOf(ctx context.Context, cluster client.Object) []reconcile.Request {
