@@ -722,9 +722,10 @@ var _ = Describe("Adoption and config management", Ordered, func() {
 		// A cluster that did not ask for release candidates is not told of any.
 		Expect(tc.Status.Versions.Available.Talos).NotTo(ContainElement(ContainSubstring("-")))
 
-		// The newest release that exists is at least the one it is upgraded to.
+		// The newest release that exists is at least the one it is upgraded to. The newest minor is last.
 		if target := os.Getenv("E2E_UPGRADE_TO"); target != "" && !strings.Contains(target, "-") {
-			newest := tc.Status.Versions.Available.Talos[0]
+			available := tc.Status.Versions.Available.Talos
+			newest := available[len(available)-1]
 			listed := version.MustParseSemantic(newest).AtLeast(version.MustParseSemantic(target))
 			Expect(listed).To(BeTrue(), "%s is listed, %s exists", newest, target)
 		}
