@@ -24,6 +24,7 @@ import (
 
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/compatibility"
+	"github.com/siderolabs/talos/pkg/machinery/gendata"
 	"k8s.io/apimachinery/pkg/util/version"
 )
 
@@ -53,6 +54,38 @@ func SupportsTalos(tag string) (bool, string) {
 	return true, ""
 }
 
+// ReviewedTalos reports whether tag is a release this operator may upgrade to, and not only one a
+// node may run. What a release changed is reviewed up to the machinery the operator is built with:
+// one built with a release candidate knows neither the final release of that minor nor a later
+// candidate of it, whose notes and libraries may say something else (docs/scope.md §15.8).
+func ReviewedTalos(tag string) (bool, string) {
+	if ok, why := SupportsTalos(tag); !ok {
+		return false, why
+	}
+
+	if why := aheadOfCandidate(tag, strings.TrimSpace(gendata.VersionTag)); why != "" {
+		return false, why
+	}
+
+	return true, ""
+}
+
+// aheadOfCandidate says why tag is newer than the machinery an operator is built with allows, or
+// returns "". The patch releases after a final release change nothing that is reviewed.
+func aheadOfCandidate(tag, machinery string) string {
+	built, err := version.ParseSemantic(machinery)
+	if err != nil {
+		return fmt.Sprintf("the version of this operator's Talos machinery cannot be told (%q)", machinery)
+	}
+
+	if built.PreRelease() == "" || !older(machinery, tag) {
+		return ""
+	}
+
+	return fmt.Sprintf("%s is newer than the pre-release this operator is built with and was reviewed for (%s): "+
+		"it needs a release of the operator that is built with it", tag, machinery)
+}
+
 // UpgradeProblem says why a node running Talos from cannot be upgraded to target while the
 // cluster runs Kubernetes kubernetesVersion, or returns "". It refuses up front what cannot work
 // (docs/scope.md §7.3): a target outside this operator's range, a downgrade, a jump Talos itself
@@ -64,7 +97,7 @@ func SupportsTalos(tag string) (bool, string) {
 // Without a Kubernetes version nothing is said about Kubernetes: who asks about a running cluster
 // has to refuse for itself when that was not read.
 func UpgradeProblem(from, target, kubernetesVersion string) string {
-	if ok, why := SupportsTalos(target); !ok {
+	if ok, why := ReviewedTalos(target); !ok {
 		return why
 	}
 

@@ -199,7 +199,7 @@ kubectl -n talos-operator describe taloscluster my-cluster   # TalosUpToDate car
 
 `TalosUpToDate` is false with reason `Incompatible`, and says which of these it is:
 
-- a version this operator doesn't support: older than 1.13, or newer than the Talos it was built for;
+- a version this operator doesn't support: older than 1.13, or newer than the Talos it was built for. An operator built with a release candidate doesn't upgrade to the final release: that takes a newer operator;
 - a downgrade;
 - a jump Talos doesn't allow in one step;
 - a Kubernetes version the new Talos release doesn't run. Upgrade Kubernetes first then;

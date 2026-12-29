@@ -1140,7 +1140,7 @@ Designed in §15 and §16 (§12.31, §12.32), and built. In this order, because 
 
 - **M12 Raising the contract** (§15.4). An owner raises `versionContract` and the operator takes every node there, or says which protected value differs. **Shown when:** on QEMU, three control planes go from the 1.13 contract to 1.14 with the same identity before and after, and a config in which one protected value was changed as well is refused. Includes a contract newer than the Talos asked for being refused by `validate`. **Built, and shown on three control planes** at contract 1.14; the refusal is shown by tests of every protected value. `bump` refusing the layouts it gets wrong (§15.5) is part of M15 instead, which reads those layouts.
 - **M13 Release records** (§15.2, §15.3, §15.8). Records for Talos 1.14 and 1.15 and Kubernetes 1.32 to 1.38, the test that holds the supported range to them, preflight, acknowledgements, readiness and outstanding migrations in status, release channels. **Built, and tested against fakes.** **Shown when:** an upgrade is refused for a check and for a missing acknowledgement, before any node is touched.
-- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0-rc.0`, and shown in the e2e on three control planes, from 1.14 to 1.15 and on to its contract. **Left to show:** an owner has done the same on a real cluster.
+- **M14 Talos 1.15, by the framework** (§15.6, §15.7). The first release done this way, the scheduled job with it, and then Kubernetes 1.38. **Built**, against `v1.15.0`. Shown in the e2e on three control planes, from 1.14 to 1.15 and on to its contract, with `v1.15.0-rc.0`. **Left to show:** an owner has done the same on a real cluster.
 - **M15 Editing what Flux builds** (§16.4). The build, the edit that is proven by it, and `bump` and the new `migrate` on top. **Built.** **Shown when:** every layout of §15.5 is edited in the right place or refused.
 - **M16 The proposer** (§16). The `TalosProposer`, its Deployment, GitHub. **Built**, and tested against a stand-in for GitHub: from the record through a patch, a repair, a Talos and a Kubernetes minor to a raised contract. On QEMU with Flux and three control planes, the record and the contract were proposed, merged and rolled out (§16.6). **Left to show:** an owner has done a release with it on GitHub.
 
@@ -1632,15 +1632,18 @@ Building against rc.0 needed no change to compile. One test file no longer compi
 
 **Since then the review was done**, as the record of 1.15 (`internal/releases/talos.go`), which is what counts. Its verdicts are proposed and the owner's to confirm.
 
+**The final release said more than its candidate.** Of the sections v1.15.0 added or changed, one asks something of a cluster: the container runtime, and with it the kubelet, now waits for every volume with a key in the TPM (`T/internal/app/machined/pkg/system/services/cri.go`). Before, Talos only warned. `talos-1.15/tpm-volumes` is a `Check` that refuses the upgrade while a machine has such a volume that is not ready, by its config and the phases in `status.health.volumes`.
+
 **One from before.** The notes of Talos 1.14 say that etcd may have a partition of its own, and that wiping `EPHEMERAL` then leaves etcd's data. A removal wipes `STATE` and `EPHEMERAL` only (§7.7), so such a control plane may keep the data of the cluster it left. Nothing here had said so. It is what an unread section looks like, and why the record is held by a test.
 
 ### 15.8 Release channels
 
 Decided by the owner on 2026-12-22. The operator supports a release while it is a candidate, so that it can be tried and its migrations tested. Most clusters should not follow it there, and must not notice.
 
-`spec.versions.channel` is `Stable` unless set. On it a release candidate does not exist: it is not in `status.versions.available`, `bump` and the proposer do not take it, and a spec or a file that names one is refused. `Candidate` lifts that, for release candidates of Talos and nothing earlier. So while 1.15 is a candidate, a cluster on 1.14 goes on getting the patch releases of 1.14, and is offered 1.15 on the day there is a 1.15.0. Kubernetes has no channel: its candidates are supported by no Talos release.
+`spec.versions.channel` is `Stable` unless set. On it a release candidate does not exist: it is not in `status.versions.available`, `bump` and the proposer do not take it, and a spec or a file that names one is refused. `Candidate` lifts that, for release candidates of Talos and nothing earlier. So while 1.15 is a candidate, a cluster on 1.14 goes on getting the patch releases of 1.14, and is offered 1.15 once there is a 1.15.0 and an operator that is built with it. Kubernetes has no channel: its candidates are supported by no Talos release.
 
 - What the next minor will ask for is in `status.readiness` on either channel, before there is a release to go to. That is the time to repair something.
+- **An operator built with a candidate upgrades to nothing newer of that minor** (`talos.ReviewedTalos`, asked by the owner on 2026-12-29): not to the final release, nor to a later candidate. Their notes and libraries may say something else than what was reviewed, as those of v1.15.0 did: it added a wait for the TPM that can keep a kubelet from starting. Such a release is not in `status.versions.available`, neither `bump` nor the proposer takes it, and an upgrade to it is refused (`Incompatible`). A node that runs one already is managed as before.
 - `v1.15.0` to `v1.15.0-rc.0` is a downgrade, and refused as one.
 - Adoption of a cluster that runs a candidate sets the channel.
 
